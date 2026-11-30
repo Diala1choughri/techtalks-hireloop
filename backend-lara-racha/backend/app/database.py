@@ -25,7 +25,8 @@ DATABASE_URL = (
 )
 
 # Create the SQLAlchemy engine
-engine = create_engine(DATABASE_URL, echo=True)
+
+engine = create_engine(DATABASE_URL, echo=os.getenv("SQL_ECHO", "false").lower() == "true")
 
 # Create a database session factory
 SessionLocal = sessionmaker(

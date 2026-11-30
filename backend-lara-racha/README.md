@@ -68,6 +68,21 @@ password in SQL makes login fail (`UnknownHashError`). `seed_dev.py` hashes them
 DEV ONLY (fake data). It is safe to run repeatedly: existing users get their
 password and role reset. Add a user by adding a line to `USERS` and running it again.
 
+## Security (RBAC, validation, CORS, rate limits)
+
+- **Roles:** recruiter-only routes (`POST/PUT/DELETE /api/jobs`, application status update) use
+  `Depends(require_recruiter)` (hr and manager). Interviewers get 403, missing token gets 401.
+- **Company isolation:** `company_id` always comes from the logged-in user, never from the request.
+  Accessing another company's record returns 404.
+- **Validation:** Pydantic schemas in `schemas/`. Unknown fields are rejected. Errors return 422
+  as `{"message": "Invalid input", "errors": [{"field", "message"}]}`.
+- **Errors:** every error is `{"message": "..."}`. A server crash returns a generic 500 and is
+  logged on the server only.
+- **CORS:** allowed origins come from `CORS_ORIGINS` in `.env` (comma-separated, no `*`).
+- **Rate limits** (per IP, in memory): login 5/min, refresh 20/min, public endpoints 10/min.
+  Configurable in `.env`. Exceeding them returns 429.
+- Security headers are added to every response.
+
 ## Testing
 
 **Swagger:** log in with `POST /api/auth/login`, copy `access_token`, click
