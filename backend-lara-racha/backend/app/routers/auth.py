@@ -5,12 +5,14 @@ from backend.app.database import get_db
 from backend.app.models.user import User
 from backend.app.schemas.auth import LoginRequest
 from backend.app.security import verify_password
-
+from fastapi import Request
+from backend.app.core.limiter import limiter, LOGIN_LIMIT
 router = APIRouter(prefix="/api/auth", tags=["Authentication"])
 
 
 @router.post("/login")
-def login(body: LoginRequest, db: Session = Depends(get_db)):
+@limiter.limit(LOGIN_LIMIT)
+def login(request: Request, body: LoginRequest, db: Session = Depends(get_db)):
 
     # Find the user by email
     user = db.query(User).filter(
