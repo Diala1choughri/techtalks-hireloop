@@ -29,3 +29,6 @@ ENV/
 .idea/
 *.swp
 *.swo
+
+# Private candidate CV uploads
+private_uploads/
