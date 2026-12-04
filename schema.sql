@@ -36,7 +36,7 @@ CREATE TABLE users (
   role           VARCHAR(20) NOT NULL
                  CHECK (role IN ('manager', 'interviewer', 'hr')),
   created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
-  UNIQUE (company_id, email)
+  UNIQUE (email)
 );
 
 CREATE TABLE jobs (
@@ -260,3 +260,8 @@ CREATE INDEX idx_applications_company   ON applications (company_id);
 CREATE INDEX idx_assignments_user       ON interview_assignments (user_id);   -- "my interviews"
 CREATE INDEX idx_job_competencies_comp  ON job_competencies (competency_id);
 CREATE INDEX idx_communications_sent_by ON communications (sent_by);
+CREATE INDEX idx_jobs_company_status
+ON jobs (company_id, status);
+
+CREATE INDEX idx_applications_company_status
+ON applications (company_id, status);

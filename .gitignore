@@ -29,3 +29,4 @@ ENV/
 .idea/
 *.swp
 *.swo
+schema-original-backup.sql
