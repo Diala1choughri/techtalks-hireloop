@@ -7,3 +7,6 @@ class ApplicationCreateRequest(BaseModel):
     email: EmailStr
     phone: str | None = Field(default=None, max_length=30)
     consent_given: bool
+
+class ApplicationStageUpdateRequest(BaseModel):
+    new_stage_id: int

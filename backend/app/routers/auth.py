@@ -1,5 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
+from backend.app.tokens import create_tokens
 
 from backend.app.database import get_db
 from backend.app.models.user import User
@@ -37,5 +38,6 @@ def login(body: LoginRequest, db: Session = Depends(get_db)):
     }
 
     return {
-        "user": user_data
-    }
+    **create_tokens(user.user_id),
+    "user": user_data
+}
