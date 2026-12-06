@@ -17,6 +17,9 @@ dist-ssr
 .idea/
 *.swp
 *.swo
+
+# Private candidate CV uploads
+private_uploads/
 schema-original-backup.sql
 # Editor directories and files
 .vscode/*
