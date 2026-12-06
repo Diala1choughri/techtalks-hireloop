@@ -8,6 +8,10 @@ from backend.app.main import app
 from backend.app.models.user import User
 from backend.app.security import hash_password
 
+from pathlib import Path
+
+
+
 client = TestClient(app)
 
 HR = {"email": "hr@test.com", "password": "Test1234!"}
@@ -172,3 +176,84 @@ def test_created_job_has_four_stages(created_job):
     finally:
         db.close()
     assert names == ["Applied", "Screening", "Interview", "Offer"]
+
+
+
+
+BACKEND_ROOT = Path(__file__).resolve().parents[1]
+PDF = ("cv.pdf", b"%PDF-1.4 test content", "application/pdf")
+
+@pytest.fixture
+def open_job(created_job):          # VALID_JOB has status "open"
+    yield created_job
+    db = SessionLocal()
+    try:
+        paths = [r[0] for r in db.execute(
+            text("SELECT cv_file_path FROM applications WHERE job_id = :j"), {"j": created_job})]
+        db.execute(text("DELETE FROM applications WHERE job_id = :j"), {"j": created_job})
+        db.execute(text("DELETE FROM candidates WHERE email LIKE '%@apply-test.example'"))
+        db.commit()
+    finally:
+        db.close()
+    for p in paths:
+        (BACKEND_ROOT / p).unlink(missing_ok=True)
+
+
+def apply(job_id, email="a1@apply-test.example", consent="true", file=PDF):
+    return client.post("/api/applications",
+                       data={"job_id": job_id, "name": "Test Candidate",
+                             "email": email, "consent_given": consent},
+                       files={"cv_file": file})
+
+
+def test_apply_success_creates_history(open_job):
+    r = apply(open_job)
+    assert r.status_code in (200, 201)
+    assert r.json()["current_stage"] == "Applied"
+
+
+def test_duplicate_application_is_409(open_job):
+    assert apply(open_job).status_code in (200, 201)
+    assert apply(open_job).status_code == 409
+
+
+def test_apply_without_consent_is_rejected(open_job):
+    assert apply(open_job, email="a2@apply-test.example", consent="false").status_code == 400
+
+
+def test_fake_pdf_is_rejected(open_job):
+    r = apply(open_job, email="a3@apply-test.example",
+              file=("cv.pdf", b"this is not a pdf", "application/pdf"))
+    assert r.status_code == 400
+
+
+def test_wrong_extension_is_rejected(open_job):
+    r = apply(open_job, email="a4@apply-test.example", file=("cv.exe", b"MZ", "application/octet-stream"))
+    assert r.status_code == 400
+
+
+def test_oversized_cv_is_413(open_job):
+    big = ("cv.pdf", b"%PDF-" + b"0" * (5 * 1024 * 1024 + 10), "application/pdf")
+    assert apply(open_job, email="a5@apply-test.example", file=big).status_code == 413
+
+
+def test_apply_to_missing_job_is_404():
+    assert apply(999999).status_code == 404
+
+
+def test_apply_to_closed_job_is_400(open_job):
+    client.put(f"/api/jobs/{open_job}", json={**VALID_JOB, "status": "closed"}, headers=auth(HR))
+    assert apply(open_job, email="a6@apply-test.example").status_code == 400
+
+
+def test_application_endpoint_is_rate_limited():
+    limiter.enabled = True
+    limiter.reset()
+    try:
+        # Each request must reach the function, so use a valid shape with a fake job (404),
+        # because a 422 validation failure is rejected before the limiter counts it.
+        codes = [apply(999999, email=f"r{i}@apply-test.example").status_code for i in range(14)]
+        assert 429 in codes
+    finally:
+        limiter.enabled = False
+        limiter.reset()

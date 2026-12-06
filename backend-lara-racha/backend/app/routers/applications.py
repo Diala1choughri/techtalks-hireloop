@@ -16,7 +16,8 @@ from backend.app.models.candidate import Candidate
 from backend.app.models.job import Job
 from backend.app.models.job_stage import JobStage
 from backend.app.models.application_stage_history import ApplicationStageHistory
-
+from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form, Request
+from backend.app.core.limiter import limiter, PUBLIC_LIMIT
 
 router = APIRouter(
     prefix="/api/applications",
@@ -90,8 +91,10 @@ async def read_and_validate_cv(file: UploadFile) -> bytes:
 
     return file_content
 
-@router.post("")
+@router.post("", status_code=201)
+@limiter.limit(PUBLIC_LIMIT)
 async def create_application(
+    request: Request,
     job_id: int = Form(...),
     name: str = Form(...),
     email: EmailStr = Form(...),

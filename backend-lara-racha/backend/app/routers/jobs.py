@@ -4,7 +4,9 @@ from sqlalchemy.orm import Session
 
 from backend.app.database import get_db
 from backend.app.dependencies import require_recruiter
-from backend.app.models.job import Job, JobStage
+from backend.app.models.job import Job
+from backend.app.models.job_stage import JobStage
+
 from backend.app.models.user import User
 from backend.app.schemas.job import JobIn
 

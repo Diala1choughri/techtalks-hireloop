@@ -18,11 +18,3 @@ class Job(Base):
     status = Column(String(20), nullable=False, server_default="draft")
     created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
 
-
-class JobStage(Base):
-    __tablename__ = "job_stages"
-
-    stage_id = Column(Integer, primary_key=True, autoincrement=True)
-    job_id = Column(Integer, nullable=False)
-    stage_name = Column(String(80), nullable=False)
-    stage_order = Column(Integer, nullable=False)
