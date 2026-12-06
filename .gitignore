@@ -28,3 +28,8 @@ schema-original-backup.sql
 *.njsproj
 *.sln
 *.sw?
+
+# Secrets and Python caches
+.env
+__pycache__/
+.pytest_cache/
