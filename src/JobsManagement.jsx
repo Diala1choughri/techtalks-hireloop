@@ -1,20 +1,161 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import KanbanBoard from './KanbanBoard';
+import JobModal from './jobmodal';
+import CandidateCvDrawer from './CandidateCvDrawer';
+import { authFetch } from './auth';
 
-export default function JobsManagement({ currentUser, jobs, setJobs, onLogout }) {
-    const canEdit = currentUser?.role === 'HR';
-    const [workspaceTab, setWorkspaceTab] = useState('jobs'); // 'jobs' | 'kanban'
+const STAGE_STYLES = {
+    Applied: { dot: 'bg-[#796E65]', pill: 'bg-[#EBE5DE] text-[#2C2825]' },
+    Screening: { dot: 'bg-[#2F5D46]', pill: 'bg-[#E6EFEA] text-[#2F5D46]' },
+    Interview: { dot: 'bg-[#2D4A6E]', pill: 'bg-[#E8EEF5] text-[#2D4A6E]' },
+    Offer: { dot: 'bg-[#1E6B3B]', pill: 'bg-[#E3F1E8] text-[#1E6B3B]' },
+    Rejected: { dot: 'bg-[#C86D51]', pill: 'bg-[#F5E4DE] text-[#A65D37]' },
+};
+
+export default function JobsManagement({
+    currentUser,
+    jobs = [],
+    setJobs,
+    applications = [],
+    setApplications,
+    onLogout,
+}) {
+    const roleLower = String(currentUser?.role || '').toLowerCase();
+    const canEdit = ['hr', 'admin', 'recruiter'].includes(roleLower);
+    const canMoveStages = roleLower !== 'interviewer';
+
+    const [workspaceTab, setWorkspaceTab] = useState('jobs'); // 'jobs' | 'applicants' | 'kanban'
+
+    const [applicantSearch, setApplicantSearch] = useState('');
+    const [applicantStageFilter, setApplicantStageFilter] = useState('All');
+    const [applicantJobFilter, setApplicantJobFilter] = useState('All');
 
     const [showForm, setShowForm] = useState(false);
     const [editingId, setEditingId] = useState(null);
     const [copiedId, setCopiedId] = useState(null);
-    const [filterStatus, setFilterStatus] = useState('All'); // 'All' | 'Open' | 'Draft' | 'Closed' | 'Archived'
+    const [filterStatus, setFilterStatus] = useState('All');
+    const [stageSyncError, setStageSyncError] = useState('');
+
+    const [jobModalOpen, setJobModalOpen] = useState(false);
+    const [modalEditingJob, setModalEditingJob] = useState(null);
+    const [selectedCandidate, setSelectedCandidate] = useState(null);
 
     const [title, setTitle] = useState('');
     const [department, setDepartment] = useState('');
     const [description, setDescription] = useState('');
     const [status, setStatus] = useState('Open');
-    const [skillsText, setSkillsText] = useState(''); // e.g. "React:50, Tailwind:30, Git:20"
+    const [skillsText, setSkillsText] = useState('');
+    const [titleError, setTitleError] = useState('');
+
+    useEffect(() => {
+        let active = true;
+
+        const loadApplications = async () => {
+            try {
+                const res = await authFetch('/applications');
+                if (!res.ok) return;
+                const data = await res.json().catch(() => null);
+                const list = Array.isArray(data) ? data : data?.applications || data?.items;
+
+                if (active && Array.isArray(list) && list.length > 0 && setApplications) {
+                    const normalized = list.map((item, idx) => {
+                        const jobMatch = jobs.find(
+                            (j) => String(j.id) === String(item.job_id ?? item.jobId)
+                        );
+                        const firstName =
+                            item.first_name ||
+                            item.firstName ||
+                            (item.name ? item.name.split(' ')[0] : 'Candidate');
+                        const lastName =
+                            item.last_name ||
+                            item.lastName ||
+                            (item.name ? item.name.split(' ').slice(1).join(' ') : '');
+                        const stage = item.stage || item.status || 'Applied';
+                        const appliedAt =
+                            item.applied_at || item.appliedAt || item.created_at || 'Recent';
+
+                        return {
+                            ...item,
+                            id: String(item.id ?? `app-${idx}`),
+                            jobId: String(item.job_id ?? item.jobId ?? ''),
+                            jobTitle:
+                                item.job_title || item.jobTitle || jobMatch?.title || 'Open Position',
+                            firstName,
+                            lastName,
+                            stage,
+                            appliedAt,
+                            updatedAt: item.updated_at || item.updatedAt || appliedAt,
+                            history:
+                                Array.isArray(item.history) && item.history.length > 0
+                                    ? item.history
+                                    : [{ stage: 'Applied', at: appliedAt, note: 'Application recorded' }],
+                        };
+                    });
+
+                    setApplications(normalized);
+                }
+            } catch {
+                // Keep lifted App.jsx state when backend is offline
+            }
+        };
+
+        loadApplications();
+        return () => {
+            active = false;
+        };
+    }, [jobs, setApplications]);
+
+    const handleStageUpdate = async (appId, nextStage) => {
+        if (!canMoveStages || !setApplications) return;
+
+        const previousApplications = applications;
+        const today = new Date().toISOString().slice(0, 10);
+        setStageSyncError('');
+
+        // 1. Optimistic UI update + history append
+        setApplications((prev) =>
+            prev.map((app) => {
+                if (String(app.id) !== String(appId) || app.stage === nextStage) return app;
+                const nextEntry = {
+                    stage: nextStage,
+                    at: today,
+                    note: `Moved to ${nextStage} by ${currentUser?.name || currentUser?.email || 'Recruiter'}`,
+                };
+                const updated = {
+                    ...app,
+                    stage: nextStage,
+                    updatedAt: today,
+                    history: [...(app.history || []), nextEntry],
+                };
+                if (selectedCandidate && String(selectedCandidate.id) === String(appId)) {
+                    setSelectedCandidate(updated);
+                }
+                return updated;
+            })
+        );
+
+        // Skip backend PATCH for local seed records
+        if (String(appId).startsWith('app-')) {
+            return;
+        }
+
+        // 2. Persist to FastAPI backend
+        try {
+            const res = await authFetch(`/applications/${appId}/status`, {
+                method: 'PATCH',
+                body: JSON.stringify({ status: nextStage }),
+            });
+
+            if (!res.ok && res.status !== 404 && res.status !== 405) {
+                const errData = await res.json().catch(() => ({}));
+                throw new Error(errData.detail || errData.message || 'Failed to save stage update.');
+            }
+        } catch (err) {
+            // 3. Roll back on failure
+            setApplications(previousApplications);
+            setStageSyncError(err?.message || 'Could not persist stage change. Reverted.');
+        }
+    };
 
     const parseSkills = (raw) => {
         if (!raw.trim()) return [];
@@ -36,6 +177,7 @@ export default function JobsManagement({ currentUser, jobs, setJobs, onLogout })
         setDescription('');
         setStatus('Open');
         setSkillsText('');
+        setTitleError('');
         setEditingId(null);
         setShowForm(false);
     };
@@ -52,12 +194,17 @@ export default function JobsManagement({ currentUser, jobs, setJobs, onLogout })
         setDescription(job.description || '');
         setStatus(job.status);
         setSkillsText((job.skills || []).map((s) => `${s.name}:${s.weight}`).join(', '));
+        setTitleError('');
         setShowForm(true);
     };
 
     const handleSaveJob = (e) => {
         e.preventDefault();
-        if (!title.trim()) return;
+        if (!title.trim()) {
+            setTitleError('Please enter a job title before saving.');
+            return;
+        }
+        setTitleError('');
 
         const formattedSkills = parseSkills(skillsText);
 
@@ -83,6 +230,28 @@ export default function JobsManagement({ currentUser, jobs, setJobs, onLogout })
         }
 
         resetForm();
+    };
+
+    const handleModalSaveJob = (jobPayload) => {
+        if (jobPayload.id) {
+            setJobs(
+                jobs.map((job) =>
+                    job.id === jobPayload.id ? { ...job, ...jobPayload } : job
+                )
+            );
+        } else {
+            const newJob = {
+                id: String(Date.now()),
+                title: jobPayload.title,
+                department: jobPayload.department || '',
+                location: jobPayload.location || '',
+                description: jobPayload.description || '',
+                status: 'Open',
+                skills: [],
+                archived: false,
+            };
+            setJobs([newJob, ...jobs]);
+        }
     };
 
     const handleStatusChange = (id, nextStatus) => {
@@ -115,21 +284,36 @@ export default function JobsManagement({ currentUser, jobs, setJobs, onLogout })
         return job.status === filterStatus;
     });
 
+    const filteredApplicants = applications.filter((app) => {
+        const fullName = `${app.firstName || ''} ${app.lastName || ''}`.toLowerCase();
+        const emailVal = (app.email || '').toLowerCase();
+        const roleVal = (app.jobTitle || '').toLowerCase();
+        const q = applicantSearch.trim().toLowerCase();
+
+        const matchesSearch =
+            !q || fullName.includes(q) || emailVal.includes(q) || roleVal.includes(q);
+        const matchesStage =
+            applicantStageFilter === 'All' || app.stage === applicantStageFilter;
+        const matchesJob =
+            applicantJobFilter === 'All' || String(app.jobId) === String(applicantJobFilter);
+        return matchesSearch && matchesStage && matchesJob;
+    });
+
+    const activePipelineCount = applications.filter((a) =>
+        ['Screening', 'Interview', 'Offer'].includes(a.stage)
+    ).length;
+
+    const newAppliedCount = applications.filter((a) => a.stage === 'Applied').length;
+
     return (
         <div className="min-h-screen bg-[#FBF9F5] text-[#2C2825] font-serif flex flex-col">
-            {/* Workspace Navbar */}
-            <header className="w-full border-b border-[#EBE5DE] px-6 sm:px-8 py-5 flex flex-wrap justify-between items-center gap-3 bg-[#FBF9F5]/85 backdrop-blur-sm sticky top-0 z-20">
-                <div className="flex items-center gap-2.5 flex-wrap">
-                    <div className="w-2.5 h-2.5 bg-[#C86D51] rounded-full"></div>
-                    <span className="font-medium tracking-wide text-lg text-[#2C2825]">HireLoop</span>
-                    {currentUser?.role && (
-                        <span className="text-[11px] font-sans px-2.5 py-0.5 rounded-full bg-[#F3EFEA] border border-[#EBE5DE] text-[#A65D37]">
-                            {currentUser.role}
-                        </span>
-                    )}
+            <header className="w-full border-b border-[#EBE5DE] px-6 sm:px-8 py-4 flex flex-wrap justify-between items-center gap-3 bg-[#FBF9F5]/85 backdrop-blur-sm sticky top-0 z-20">
+                <div className="flex items-center gap-4 flex-wrap">
+                    <span className="font-medium tracking-wide text-lg text-[#2C2825] shrink-0">
+                        HireLoop
+                    </span>
 
-                    {/* Workspace Tab Switcher */}
-                    <div className="flex items-center gap-1.5 ml-2 font-sans bg-[#F3EFEA] p-1 rounded-xl border border-[#EBE5DE]">
+                    <div className="flex items-center gap-1 font-sans bg-[#F3EFEA] p-1 rounded-xl border border-[#EBE5DE]">
                         <button
                             type="button"
                             onClick={() => setWorkspaceTab('jobs')}
@@ -139,6 +323,24 @@ export default function JobsManagement({ currentUser, jobs, setJobs, onLogout })
                                 }`}
                         >
                             Roles
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => setWorkspaceTab('applicants')}
+                            className={`text-xs px-3 py-1 rounded-lg transition inline-flex items-center gap-1.5 ${workspaceTab === 'applicants'
+                                ? 'bg-[#2C2825] text-[#FBF9F5]'
+                                : 'text-[#796E65] hover:text-[#2C2825]'
+                                }`}
+                        >
+                            <span>Applicants</span>
+                            <span
+                                className={`text-[10px] px-1.5 py-0.2 rounded-full tabular-nums ${workspaceTab === 'applicants'
+                                    ? 'bg-[#FBF9F5]/20 text-[#FBF9F5]'
+                                    : 'bg-[#EBE5DE] text-[#2C2825]'
+                                    }`}
+                            >
+                                {applications.length}
+                            </span>
                         </button>
                         <button
                             type="button"
@@ -154,9 +356,6 @@ export default function JobsManagement({ currentUser, jobs, setJobs, onLogout })
                 </div>
 
                 <div className="flex items-center gap-3 font-sans">
-                    <span className="hidden sm:inline text-xs text-[#796E65]">
-                        {currentUser?.name || currentUser?.email || ''}
-                    </span>
                     <button
                         type="button"
                         onClick={onLogout}
@@ -168,13 +367,213 @@ export default function JobsManagement({ currentUser, jobs, setJobs, onLogout })
             </header>
 
             <main className="flex-1 px-6 sm:px-8 py-10">
+                {stageSyncError && (
+                    <div className="max-w-5xl mx-auto mb-6 p-3.5 rounded-2xl bg-[#F5E4DE] border border-[#E7C6B9] text-xs font-sans text-[#A65D37] flex items-center justify-between">
+                        <span>{stageSyncError}</span>
+                        <button
+                            type="button"
+                            onClick={() => setStageSyncError('')}
+                            className="text-[11px] font-medium underline ml-4"
+                        >
+                            Dismiss
+                        </button>
+                    </div>
+                )}
+
                 {workspaceTab === 'kanban' ? (
-                    <div className="max-w-6xl mx-auto">
-                        <KanbanBoard currentUser={currentUser} jobs={jobs} />
+                    <div className="max-w-7xl mx-auto">
+                        <KanbanBoard
+                            currentUser={currentUser}
+                            jobs={jobs}
+                            applications={applications}
+                            onStageChange={handleStageUpdate}
+                            canEdit={canEdit}
+                            stageStyles={STAGE_STYLES}
+                            onOpenCreateJob={() => {
+                                setModalEditingJob(null);
+                                setJobModalOpen(true);
+                            }}
+                            onOpenEditJob={(job) => {
+                                setModalEditingJob(job);
+                                setJobModalOpen(true);
+                            }}
+                            onSelectCandidateCv={(candidate) => setSelectedCandidate(candidate)}
+                        />
+
+                        <JobModal
+                            isOpen={jobModalOpen}
+                            onClose={() => setJobModalOpen(false)}
+                            initialJob={modalEditingJob}
+                            onSaveJob={handleModalSaveJob}
+                            onCloseJob={(id) => handleStatusChange(id, 'Closed')}
+                        />
+
+                        <CandidateCvDrawer
+                            candidate={selectedCandidate}
+                            onStageChange={handleStageUpdate}
+                            onClose={() => setSelectedCandidate(null)}
+                        />
+                    </div>
+                ) : workspaceTab === 'applicants' ? (
+                    <div className="max-w-5xl mx-auto space-y-6 text-left">
+                        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+                            <div>
+                                <span className="text-xs font-sans tracking-widest text-[#A65D37] uppercase">
+                                    Workspace / Candidate History
+                                </span>
+                                <h1 className="text-3xl font-normal text-[#2C2825] mt-1">
+                                    Applicant History
+                                </h1>
+                            </div>
+
+                            <input
+                                type="text"
+                                value={applicantSearch}
+                                onChange={(e) => setApplicantSearch(e.target.value)}
+                                placeholder="Search name, email, or role..."
+                                className="w-full sm:w-64 px-4 py-2 bg-[#F3EFEA] border border-[#EBE5DE] rounded-xl font-sans text-xs focus:outline-none focus:bg-white focus:border-[#C86D51]"
+                            />
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 font-sans">
+                            <div className="bg-[#F3EFEA] border border-[#EBE5DE] rounded-2xl px-4 py-3 flex items-center justify-between">
+                                <span className="text-xs text-[#796E65]">Total Applicants</span>
+                                <span className="text-base font-medium text-[#2C2825] tabular-nums">
+                                    {applications.length}
+                                </span>
+                            </div>
+                            <div className="bg-[#F3EFEA] border border-[#EBE5DE] rounded-2xl px-4 py-3 flex items-center justify-between">
+                                <span className="text-xs text-[#796E65]">Awaiting Review</span>
+                                <span className="text-base font-medium text-[#A65D37] tabular-nums">
+                                    {newAppliedCount}
+                                </span>
+                            </div>
+                            <div className="bg-[#F3EFEA] border border-[#EBE5DE] rounded-2xl px-4 py-3 flex items-center justify-between">
+                                <span className="text-xs text-[#796E65]">Active Pipeline</span>
+                                <span className="text-base font-medium text-[#2F5D46] tabular-nums">
+                                    {activePipelineCount}
+                                </span>
+                            </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center justify-between gap-3 font-sans">
+                            <div className="flex flex-wrap gap-1.5">
+                                {['All', 'Applied', 'Screening', 'Interview', 'Offer', 'Rejected'].map((st) => (
+                                    <button
+                                        key={st}
+                                        type="button"
+                                        onClick={() => setApplicantStageFilter(st)}
+                                        className={`text-xs px-3 py-1.5 rounded-full border transition ${applicantStageFilter === st
+                                            ? 'bg-[#2C2825] text-[#FBF9F5] border-[#2C2825]'
+                                            : 'bg-[#F3EFEA] text-[#796E65] border-[#EBE5DE] hover:text-[#2C2825]'
+                                            }`}
+                                    >
+                                        {st}
+                                    </button>
+                                ))}
+                            </div>
+
+                            <div className="relative">
+                                <select
+                                    value={applicantJobFilter}
+                                    onChange={(e) => setApplicantJobFilter(e.target.value)}
+                                    aria-label="Filter by role"
+                                    className="appearance-none pr-8 pl-3.5 py-1.5 bg-[#F3EFEA] border border-[#EBE5DE] rounded-xl text-xs text-[#2C2825] focus:outline-none focus:border-[#C86D51]"
+                                >
+                                    <option value="All">All Roles</option>
+                                    {jobs.map((j) => (
+                                        <option key={j.id} value={j.id}>
+                                            {j.title}
+                                        </option>
+                                    ))}
+                                </select>
+                                <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[10px] text-[#796E65]">
+                                    ▾
+                                </span>
+                            </div>
+                        </div>
+
+                        {filteredApplicants.length === 0 ? (
+                            <div className="bg-[#F3EFEA] border border-[#EBE5DE] rounded-3xl p-8 text-center font-sans text-sm text-[#796E65]">
+                                No applicants match these filters.
+                            </div>
+                        ) : (
+                            <div className="space-y-3 font-sans">
+                                {filteredApplicants.map((app) => {
+                                    const style = STAGE_STYLES[app.stage] || STAGE_STYLES.Applied;
+                                    return (
+                                        <div
+                                            key={app.id}
+                                            onClick={() => setSelectedCandidate(app)}
+                                            className="cursor-pointer bg-[#F3EFEA] hover:bg-[#EFEAE3] border border-[#EBE5DE] hover:border-[#D4C7B8] rounded-2xl p-5 flex flex-col md:flex-row md:items-center justify-between gap-4 transition"
+                                        >
+                                            <div className="space-y-1">
+                                                <div className="flex items-center gap-2.5 flex-wrap">
+                                                    <span className="text-sm font-medium text-[#2C2825]">
+                                                        {app.firstName} {app.lastName}
+                                                    </span>
+                                                    <span className={`text-[11px] font-medium px-2.5 py-0.5 rounded-full ${style.pill}`}>
+                                                        {app.stage}
+                                                    </span>
+                                                </div>
+                                                <p className="text-xs text-[#796E65]">
+                                                    {app.email} {app.phone ? `· ${app.phone}` : ''}
+                                                </p>
+                                                <p className="text-xs text-[#8C7A6B]">
+                                                    Applied for <span className="text-[#2C2825]">{app.jobTitle}</span> · Applied {app.appliedAt} · Updated {app.updatedAt}
+                                                </p>
+                                                {(app.history || []).length > 0 && (
+                                                    <p className="text-[11px] text-[#A65D37] pt-0.5">
+                                                        History: {(app.history || []).map((h) => `${h.stage} (${h.at})`).join(' → ')}
+                                                    </p>
+                                                )}
+                                            </div>
+
+                                            <div
+                                                className="flex items-center gap-2 shrink-0"
+                                                onClick={(e) => e.stopPropagation()}
+                                            >
+                                                {canMoveStages && (
+                                                    <div className="relative">
+                                                        <select
+                                                            value={app.stage}
+                                                            onChange={(e) => handleStageUpdate(app.id, e.target.value)}
+                                                            aria-label={`Change stage for ${app.firstName}`}
+                                                            className="appearance-none pr-7 pl-3 py-1.5 bg-[#FBF9F5] border border-[#EBE5DE] rounded-xl text-xs text-[#2C2825] focus:outline-none focus:border-[#C86D51]"
+                                                        >
+                                                            {Object.keys(STAGE_STYLES).map((stageName) => (
+                                                                <option key={stageName} value={stageName}>
+                                                                    {stageName}
+                                                                </option>
+                                                            ))}
+                                                        </select>
+                                                        <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-[10px] text-[#796E65]">
+                                                            ▾
+                                                        </span>
+                                                    </div>
+                                                )}
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setSelectedCandidate(app)}
+                                                    className="text-xs px-3.5 py-1.5 rounded-xl bg-[#FBF9F5] hover:bg-[#EBE5DE] border border-[#EBE5DE] text-[#2C2825] transition"
+                                                >
+                                                    View Details
+                                                </button>
+                                            </div>
+                                        </div>
+                                    );
+                                })}
+                            </div>
+                        )}
+
+                        <CandidateCvDrawer
+                            candidate={selectedCandidate}
+                            onStageChange={handleStageUpdate}
+                            onClose={() => setSelectedCandidate(null)}
+                        />
                     </div>
                 ) : (
                     <div className="max-w-4xl mx-auto space-y-8">
-                        {/* Page Header */}
                         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 text-left">
                             <div>
                                 <span className="text-xs font-sans tracking-widest text-[#A65D37] uppercase">
@@ -196,16 +595,15 @@ export default function JobsManagement({ currentUser, jobs, setJobs, onLogout })
                             )}
                         </div>
 
-                        {/* Read-only notice for non-editing roles */}
                         {!canEdit && (
                             <div className="p-4 rounded-2xl bg-[#F3EFEA] border border-[#EBE5DE] text-xs font-sans text-[#796E65] text-left">
                                 Viewing as <span className="font-medium text-[#2C2825]">{currentUser?.role || 'Team Member'}</span> (read-only access to job postings).
                             </div>
                         )}
 
-                        {/* Create / Edit Job Form */}
                         {showForm && canEdit && (
                             <form
+                                noValidate
                                 onSubmit={handleSaveJob}
                                 className="bg-[#F3EFEA] border border-[#EBE5DE] rounded-3xl p-6 sm:p-8 space-y-5 text-left font-sans"
                             >
@@ -229,12 +627,23 @@ export default function JobsManagement({ currentUser, jobs, setJobs, onLogout })
                                         </label>
                                         <input
                                             type="text"
-                                            required
                                             value={title}
-                                            onChange={(e) => setTitle(e.target.value)}
+                                            onChange={(e) => {
+                                                setTitle(e.target.value);
+                                                if (titleError) setTitleError('');
+                                            }}
                                             placeholder="Frontend React Engineer"
-                                            className="w-full px-3.5 py-2.5 bg-[#FBF9F5] border border-[#EBE5DE] rounded-xl text-sm focus:outline-none focus:ring-1 focus:ring-[#C86D51]"
+                                            className={`w-full px-3.5 py-2.5 bg-[#FBF9F5] border rounded-xl text-sm transition focus:outline-none focus:bg-white focus:ring-2 focus:ring-[#C86D51]/25 ${titleError
+                                                ? 'border-[#C86D51]'
+                                                : 'border-[#EBE5DE] focus:border-[#C86D51]'
+                                                }`}
                                         />
+                                        {titleError && (
+                                            <p className="mt-2 text-xs text-[#A65D37] bg-[#F5E4DE]/70 border border-[#E7C6B9] rounded-xl px-3 py-2 flex items-center gap-2">
+                                                <span className="w-1.5 h-1.5 rounded-full bg-[#C86D51] shrink-0" />
+                                                <span>{titleError}</span>
+                                            </p>
+                                        )}
                                     </div>
 
                                     <div>
@@ -246,7 +655,7 @@ export default function JobsManagement({ currentUser, jobs, setJobs, onLogout })
                                             value={department}
                                             onChange={(e) => setDepartment(e.target.value)}
                                             placeholder="Engineering"
-                                            className="w-full px-3.5 py-2.5 bg-[#FBF9F5] border border-[#EBE5DE] rounded-xl text-sm focus:outline-none focus:ring-1 focus:ring-[#C86D51]"
+                                            className="w-full px-3.5 py-2.5 bg-[#FBF9F5] border border-[#EBE5DE] rounded-xl text-sm transition focus:outline-none focus:bg-white focus:ring-2 focus:ring-[#C86D51]/25 focus:border-[#C86D51]"
                                         />
                                     </div>
                                 </div>
@@ -260,21 +669,21 @@ export default function JobsManagement({ currentUser, jobs, setJobs, onLogout })
                                         value={description}
                                         onChange={(e) => setDescription(e.target.value)}
                                         placeholder="Role expectations, responsibilities, and team context..."
-                                        className="w-full px-3.5 py-2.5 bg-[#FBF9F5] border border-[#EBE5DE] rounded-xl text-sm focus:outline-none focus:ring-1 focus:ring-[#C86D51]"
+                                        className="w-full px-3.5 py-2.5 bg-[#FBF9F5] border border-[#EBE5DE] rounded-xl text-sm transition focus:outline-none focus:bg-white focus:ring-2 focus:ring-[#C86D51]/25 focus:border-[#C86D51]"
                                     />
                                 </div>
 
                                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                                     <div className="sm:col-span-2">
                                         <label className="block text-xs font-medium text-[#796E65] mb-1.5 uppercase tracking-wider">
-                                            Required Skills & Weights (Skill:Weight)
+                                            Required Skills &amp; Weights (Skill:Weight)
                                         </label>
                                         <input
                                             type="text"
                                             value={skillsText}
                                             onChange={(e) => setSkillsText(e.target.value)}
                                             placeholder="React:50, JavaScript:30, Tailwind:20"
-                                            className="w-full px-3.5 py-2.5 bg-[#FBF9F5] border border-[#EBE5DE] rounded-xl text-sm focus:outline-none focus:ring-1 focus:ring-[#C86D51]"
+                                            className="w-full px-3.5 py-2.5 bg-[#FBF9F5] border border-[#EBE5DE] rounded-xl text-sm transition focus:outline-none focus:bg-white focus:ring-2 focus:ring-[#C86D51]/25 focus:border-[#C86D51]"
                                         />
                                     </div>
 
@@ -285,7 +694,7 @@ export default function JobsManagement({ currentUser, jobs, setJobs, onLogout })
                                         <select
                                             value={status}
                                             onChange={(e) => setStatus(e.target.value)}
-                                            className="w-full px-3.5 py-2.5 bg-[#FBF9F5] border border-[#EBE5DE] rounded-xl text-sm focus:outline-none focus:ring-1 focus:ring-[#C86D51]"
+                                            className="w-full px-3.5 py-2.5 bg-[#FBF9F5] border border-[#EBE5DE] rounded-xl text-sm transition focus:outline-none focus:bg-white focus:ring-2 focus:ring-[#C86D51]/25 focus:border-[#C86D51]"
                                         >
                                             <option value="Open">Open</option>
                                             <option value="Draft">Draft</option>
@@ -305,7 +714,6 @@ export default function JobsManagement({ currentUser, jobs, setJobs, onLogout })
                             </form>
                         )}
 
-                        {/* Filter Tabs */}
                         <div className="flex flex-wrap gap-2 font-sans">
                             {['All', 'Open', 'Draft', 'Closed', 'Archived'].map((tab) => (
                                 <button
@@ -322,110 +730,129 @@ export default function JobsManagement({ currentUser, jobs, setJobs, onLogout })
                             ))}
                         </div>
 
-                        {/* Jobs List */}
                         <div className="space-y-4">
                             {visibleJobs.length === 0 ? (
                                 <div className="bg-[#F3EFEA] border border-[#EBE5DE] rounded-3xl p-8 text-center font-sans text-sm text-[#796E65]">
                                     No roles in this view yet.
                                 </div>
                             ) : (
-                                visibleJobs.map((job) => (
-                                    <div
-                                        key={job.id}
-                                        className="bg-[#F3EFEA] border border-[#EBE5DE] rounded-3xl p-6 text-left space-y-4"
-                                    >
-                                        <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
-                                            <div>
-                                                <div className="flex items-center gap-2.5 flex-wrap">
-                                                    <h3 className="text-xl font-normal text-[#2C2825]">{job.title}</h3>
-                                                    <span
-                                                        className={`text-[11px] font-sans px-2.5 py-0.5 rounded-full border ${job.status === 'Open'
-                                                            ? 'bg-[#FBF9F5] text-[#A65D37] border-[#C86D51]'
-                                                            : 'bg-[#EBE5DE] text-[#796E65] border-[#DED6CC]'
-                                                            }`}
-                                                    >
-                                                        {job.archived ? 'Archived' : job.status}
-                                                    </span>
+                                visibleJobs.map((job) => {
+                                    const roleApplicantCount = applications.filter(
+                                        (a) => String(a.jobId) === String(job.id)
+                                    ).length;
+
+                                    return (
+                                        <div
+                                            key={job.id}
+                                            className="bg-[#F3EFEA] hover:bg-[#EFEAE3] hover:border-[#D4C7B8] border border-[#EBE5DE] rounded-3xl p-6 text-left space-y-4 transition-all duration-150"
+                                        >
+                                            <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                                                <div>
+                                                    <div className="flex items-center gap-2.5 flex-wrap">
+                                                        <h3 className="text-xl font-normal text-[#2C2825]">{job.title}</h3>
+                                                        <span
+                                                            className={`text-[11px] font-sans inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border ${job.status === 'Open' && !job.archived
+                                                                ? 'bg-[#FBF9F5] text-[#A65D37] border-[#C86D51]'
+                                                                : 'bg-[#EBE5DE] text-[#796E65] border-[#DED6CC]'
+                                                                }`}
+                                                        >
+                                                            <span
+                                                                className={`w-1.5 h-1.5 rounded-full ${job.status === 'Open' && !job.archived
+                                                                    ? 'bg-[#C86D51]'
+                                                                    : 'bg-[#8C7A6B]'
+                                                                    }`}
+                                                            />
+                                                            {job.archived ? 'Archived' : job.status}
+                                                        </span>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => {
+                                                                setApplicantJobFilter(String(job.id));
+                                                                setWorkspaceTab('applicants');
+                                                            }}
+                                                            className="text-[11px] font-sans px-2.5 py-0.5 rounded-full bg-[#FBF9F5] hover:bg-[#EBE5DE] border border-[#EBE5DE] text-[#2C2825] transition tabular-nums"
+                                                        >
+                                                            {roleApplicantCount}{' '}
+                                                            {roleApplicantCount === 1 ? 'applicant' : 'applicants'}
+                                                        </button>
+                                                    </div>
+                                                    {job.department && (
+                                                        <p className="text-xs font-sans text-[#8C7A6B] mt-1">{job.department}</p>
+                                                    )}
                                                 </div>
-                                                {job.department && (
-                                                    <p className="text-xs font-sans text-[#8C7A6B] mt-1">{job.department}</p>
+
+                                                {job.status === 'Open' && !job.archived && (
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => handleCopyLink(job.id)}
+                                                        className="text-xs font-sans px-3.5 py-2 rounded-xl bg-[#FBF9F5] hover:bg-[#EBE5DE] border border-[#EBE5DE] text-[#2C2825] transition self-start"
+                                                    >
+                                                        {copiedId === job.id ? 'Link Copied ✓' : 'Copy Public Link'}
+                                                    </button>
                                                 )}
                                             </div>
 
-                                            {/* Shareable Link Button (for Open roles) */}
-                                            {job.status === 'Open' && !job.archived && (
-                                                <button
-                                                    type="button"
-                                                    onClick={() => handleCopyLink(job.id)}
-                                                    className="text-xs font-sans px-3.5 py-2 rounded-xl bg-[#FBF9F5] hover:bg-[#EBE5DE] border border-[#EBE5DE] text-[#2C2825] transition self-start"
-                                                >
-                                                    {copiedId === job.id ? 'Link Copied ✓' : 'Copy Public Link'}
-                                                </button>
+                                            {job.description && (
+                                                <p className="text-xs font-sans text-[#796E65] leading-relaxed">
+                                                    {job.description}
+                                                </p>
                                             )}
-                                        </div>
 
-                                        {job.description && (
-                                            <p className="text-xs font-sans text-[#796E65] leading-relaxed">
-                                                {job.description}
-                                            </p>
-                                        )}
-
-                                        {/* Skills */}
-                                        {(job.skills || []).length > 0 && (
-                                            <div className="flex flex-wrap gap-2 font-sans">
-                                                {(job.skills || []).map((skill, idx) => (
-                                                    <span
-                                                        key={idx}
-                                                        className="text-[11px] px-2.5 py-1 rounded-lg bg-[#FBF9F5] border border-[#EBE5DE] text-[#796E65]"
-                                                    >
-                                                        {skill.name} · {skill.weight}%
-                                                    </span>
-                                                ))}
-                                            </div>
-                                        )}
-
-                                        {/* Controls for HR */}
-                                        {canEdit && (
-                                            <div className="pt-3 border-t border-[#EBE5DE] flex flex-wrap items-center justify-between gap-3 font-sans">
-                                                <div className="flex items-center gap-2">
-                                                    <span className="text-[11px] text-[#8C7A6B]">Status:</span>
-                                                    {['Open', 'Draft', 'Closed'].map((st) => (
-                                                        <button
-                                                            key={st}
-                                                            type="button"
-                                                            onClick={() => handleStatusChange(job.id, st)}
-                                                            className={`text-[11px] px-2.5 py-1 rounded-lg transition ${job.status === st && !job.archived
-                                                                ? 'bg-[#C86D51] text-white'
-                                                                : 'bg-[#FBF9F5] text-[#796E65] border border-[#EBE5DE] hover:text-[#2C2825]'
-                                                                }`}
+                                            {(job.skills || []).length > 0 && (
+                                                <div className="flex flex-wrap gap-2 font-sans">
+                                                    {(job.skills || []).map((skill, idx) => (
+                                                        <span
+                                                            key={idx}
+                                                            className="text-[11px] px-2.5 py-1 rounded-lg bg-[#FBF9F5] border border-[#EBE5DE] text-[#796E65] tabular-nums"
                                                         >
-                                                            {st}
-                                                        </button>
+                                                            {skill.name} · {skill.weight}%
+                                                        </span>
                                                     ))}
                                                 </div>
+                                            )}
 
-                                                <div className="flex items-center gap-3">
-                                                    <button
-                                                        type="button"
-                                                        onClick={() => handleOpenEdit(job)}
-                                                        className="text-xs text-[#796E65] hover:text-[#2C2825] transition"
-                                                    >
-                                                        Edit
-                                                    </button>
-                                                    {!job.archived && (
+                                            {canEdit && (
+                                                <div className="pt-3 border-t border-[#EBE5DE] flex flex-wrap items-center justify-between gap-3 font-sans">
+                                                    <div className="flex items-center gap-2">
+                                                        <span className="text-[11px] text-[#8C7A6B]">Status:</span>
+                                                        {['Open', 'Draft', 'Closed'].map((st) => (
+                                                            <button
+                                                                key={st}
+                                                                type="button"
+                                                                onClick={() => handleStatusChange(job.id, st)}
+                                                                className={`text-[11px] px-2.5 py-1 rounded-lg transition ${job.status === st && !job.archived
+                                                                    ? 'bg-[#C86D51] text-white'
+                                                                    : 'bg-[#FBF9F5] text-[#796E65] border border-[#EBE5DE] hover:text-[#2C2825]'
+                                                                    }`}
+                                                            >
+                                                                {st}
+                                                            </button>
+                                                        ))}
+                                                    </div>
+
+                                                    <div className="flex items-center gap-3">
                                                         <button
                                                             type="button"
-                                                            onClick={() => handleArchive(job.id)}
-                                                            className="text-xs text-[#A65D37] hover:underline"
+                                                            onClick={() => handleOpenEdit(job)}
+                                                            className="text-xs text-[#796E65] hover:text-[#2C2825] transition"
                                                         >
-                                                            Archive
+                                                            Edit
                                                         </button>
-                                                    )}
+                                                        {!job.archived && (
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => handleArchive(job.id)}
+                                                                className="text-xs text-[#A65D37] hover:underline"
+                                                            >
+                                                                Archive
+                                                            </button>
+                                                        )}
+                                                    </div>
                                                 </div>
-                                            </div>
-                                        )}
-                                    </div>
-                                ))
+                                            )}
+                                        </div>
+                                    );
+                                })
                             )}
                         </div>
                     </div>

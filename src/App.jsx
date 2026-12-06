@@ -1,7 +1,9 @@
 import React, { useState, useEffect } from 'react';
 import RecruiterLogin from './recruiterlogin';
 import JobsManagement from './JobsManagement';
+import CandidateDashboard from './CandidateDashboard';
 import { getAccessToken, getRefreshToken, getMe, logout } from './auth';
+import { COUNTRY_CODES } from './countrycodes';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
 
@@ -20,6 +22,86 @@ const STATUS_BADGES = {
   Rejected: 'bg-[#F5E4DE] text-[#A65D37]',
 };
 
+const STAFF_ROLES = new Set(['admin', 'recruiter', 'hr', 'interviewer']);
+
+const INITIAL_APPLICATIONS = [
+  {
+    id: 'app-101',
+    jobId: '1',
+    job_id: '1',
+    jobTitle: 'Full-Stack Software Engineer',
+    firstName: 'Maya',
+    lastName: 'Haddad',
+    email: 'maya.haddad@example.com',
+    phone: '+961 70 112 233',
+    stage: 'Screening',
+    appliedAt: '2026-12-01',
+    updatedAt: '2026-12-03',
+    cvName: 'Maya_Haddad_CV.pdf',
+    screening_answers: {
+      experience_summary: 'Built React + FastAPI apps and REST services.',
+      availability: 'Immediate',
+      portfolio_url: 'https://github.com/mayahaddad',
+    },
+    history: [
+      { stage: 'Applied', at: '2026-12-01', note: 'Submitted application via public portal' },
+      { stage: 'Screening', at: '2026-12-03', note: 'Moved to Screening for technical review' },
+    ],
+  },
+  {
+    id: 'app-102',
+    jobId: '1',
+    job_id: '1',
+    jobTitle: 'Full-Stack Software Engineer',
+    firstName: 'Karim',
+    lastName: 'Mansour',
+    email: 'karim.mansour@example.com',
+    phone: '+961 71 445 566',
+    stage: 'Applied',
+    appliedAt: '2026-12-04',
+    updatedAt: '2026-12-04',
+    cvName: 'Karim_Mansour_Resume.pdf',
+    screening_answers: {
+      experience_summary: 'Full-stack student projects with React, Node, and SQL.',
+      availability: '2 weeks notice',
+      portfolio_url: '',
+    },
+    history: [
+      { stage: 'Applied', at: '2026-12-04', note: 'Submitted application via public portal' },
+    ],
+  },
+  {
+    id: 'app-103',
+    jobId: '2',
+    job_id: '2',
+    jobTitle: 'Python Backend / FastAPI Developer',
+    firstName: 'Nour',
+    lastName: 'Khoury',
+    email: 'nour.khoury@example.com',
+    phone: '+961 03 789 012',
+    stage: 'Interview',
+    appliedAt: '2026-11-29',
+    updatedAt: '2026-12-04',
+    cvName: 'Nour_Khoury_CV.docx',
+    screening_answers: {
+      experience_summary: 'Python backend APIs, PostgreSQL schemas, and auth flows.',
+      availability: 'Immediate',
+      portfolio_url: 'https://github.com/nourkhoury',
+    },
+    history: [
+      { stage: 'Applied', at: '2026-11-29', note: 'Submitted application via public portal' },
+      { stage: 'Screening', at: '2026-12-01', note: 'Passed initial CV review' },
+      { stage: 'Interview', at: '2026-12-04', note: 'Scheduled technical interview' },
+    ],
+  },
+];
+
+function isStaffRole(user) {
+  const role = String(user?.role || '').trim().toLowerCase();
+  if (!role) return false;
+  return STAFF_ROLES.has(role);
+}
+
 function formatStageLabel(rawStatus) {
   if (!rawStatus) return 'Applied';
   const clean = String(rawStatus).trim();
@@ -27,21 +109,36 @@ function formatStageLabel(rawStatus) {
   return STATUS_BADGES[normalized] ? normalized : clean;
 }
 
+function validateEmailAddress(value) {
+  const trimmed = value.trim();
+  if (!trimmed) return 'Please enter your email address.';
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(trimmed)) {
+    return 'Please enter a valid email address (for example, name@domain.com).';
+  }
+  return '';
+}
+
 export default function App() {
+  const [showRoleModal, setShowRoleModal] = useState(false);
+  const [loginPortal, setLoginPortal] = useState('recruiter'); // 'employee' | 'recruiter'
   const [showForm, setShowForm] = useState(false);
   // 'lookup' | 'status' | 'application' | 'success'
   const [step, setStep] = useState('lookup');
   const [email, setEmail] = useState('');
+  const [emailError, setEmailError] = useState('');
   const [lookupLoading, setLookupLoading] = useState(false);
   const [lookupError, setLookupError] = useState('');
   const [candidateExists, setCandidateExists] = useState(false);
   const [candidateApplications, setCandidateApplications] = useState([]);
 
   const [toast, setToast] = useState(null); // { type: 'success' | 'error', message: string }
+  const [consentError, setConsentError] = useState('');
+  const [activeStageIdx, setActiveStageIdx] = useState(0);
 
   const [formData, setFormData] = useState({
     first_name: '',
     last_name: '',
+    countryCode: '+961',
     phone: '',
     job_id: '1',
     consent_given: false,
@@ -101,6 +198,9 @@ export default function App() {
     },
   ]);
 
+  // Lifted applications state shared between public portal, Applicant History, and Kanban Board
+  const [applications, setApplications] = useState(INITIAL_APPLICATIONS);
+
   const [roleSearch, setRoleSearch] = useState('');
   const openJobs = jobs.filter((job) => job.status === 'Open' && !job.archived);
   const filteredOpenJobs = openJobs.filter((job) => {
@@ -113,7 +213,7 @@ export default function App() {
   });
   const selectedJob = jobs.find((job) => job.id === String(formData.job_id));
 
-  // Recruiter auth & navigation state
+  // Auth & navigation state
   const [page, setPage] = useState('public'); // 'public' | 'login' | 'workspace'
   const [currentUser, setCurrentUser] = useState(null);
   const [authChecking, setAuthChecking] = useState(true);
@@ -156,7 +256,7 @@ export default function App() {
     await logout();
     setCurrentUser(null);
     setPage('public');
-    triggerToast('success', 'Signed out of recruiter workspace.');
+    triggerToast('success', 'Signed out.');
   };
 
   const pipelineStages = [
@@ -203,6 +303,13 @@ export default function App() {
   ];
 
   const handleBrowseRoles = () => {
+    if (page !== 'public') {
+      setPage('public');
+      setTimeout(() => {
+        document.getElementById('open-roles')?.scrollIntoView({ behavior: 'smooth' });
+      }, 60);
+      return;
+    }
     document.getElementById('open-roles')?.scrollIntoView({ behavior: 'smooth' });
   };
 
@@ -211,8 +318,10 @@ export default function App() {
       setFormData((prev) => ({ ...prev, job_id: String(jobId) }));
     }
     setStep(initialStep);
+    setEmailError('');
     setLookupError('');
     setFormError('');
+    setConsentError('');
     setCvError('');
     setCandidateExists(false);
     setCandidateApplications([]);
@@ -228,9 +337,14 @@ export default function App() {
 
   const handleEmailLookup = async (e) => {
     e.preventDefault();
-    const trimmedEmail = email.trim();
-    if (!trimmedEmail) return;
+    const validationMsg = validateEmailAddress(email);
+    if (validationMsg) {
+      setEmailError(validationMsg);
+      return;
+    }
+    setEmailError('');
 
+    const trimmedEmail = email.trim();
     setLookupError('');
     setCandidateExists(false);
     setCandidateApplications([]);
@@ -288,7 +402,16 @@ export default function App() {
       setLookupError(msg);
       triggerToast('error', msg);
     } catch {
-      setStep('application');
+      const localMatches = applications.filter(
+        (app) => app.email.toLowerCase() === trimmedEmail.toLowerCase()
+      );
+      if (localMatches.length > 0) {
+        setCandidateExists(true);
+        setCandidateApplications(localMatches);
+        setStep('status');
+      } else {
+        setStep('application');
+      }
     } finally {
       setLookupLoading(false);
     }
@@ -323,29 +446,64 @@ export default function App() {
     setCvFile(file);
   };
 
+  const appendLocalApplication = (formattedPhone, serverId = null) => {
+    const today = new Date().toISOString().slice(0, 10);
+    const matchedJob = jobs.find((j) => String(j.id) === String(formData.job_id));
+    const newApplication = {
+      id: serverId ? String(serverId) : `app-${Date.now()}`,
+      jobId: String(formData.job_id),
+      job_id: String(formData.job_id),
+      jobTitle: matchedJob?.title || 'Open Position',
+      firstName: formData.first_name.trim(),
+      lastName: formData.last_name.trim(),
+      email: email.trim(),
+      phone: formattedPhone,
+      stage: 'Applied',
+      appliedAt: today,
+      updatedAt: today,
+      cvName: cvFile?.name || 'Resume.pdf',
+      screening_answers: { ...formData.screening_answers },
+      history: [
+        {
+          stage: 'Applied',
+          at: today,
+          note: `Submitted application${cvFile?.name ? ` (${cvFile.name})` : ''}`,
+        },
+      ],
+    };
+
+    setApplications((prev) => [newApplication, ...prev]);
+  };
+
   const handleFinalSubmit = async (e) => {
     e.preventDefault();
     setFormError('');
     setCvError('');
+    setConsentError('');
+
+    if (!formData.consent_given) {
+      setConsentError('Please confirm consent before submitting your application.');
+      return;
+    }
 
     if (!cvFile) {
       setCvError('Please attach your CV (PDF, DOC, or DOCX) before submitting.');
       return;
     }
 
-    if (!formData.consent_given) {
-      setFormError('Please confirm your consent to process your application data.');
-      return;
-    }
-
     setSubmitting(true);
+
+    const dialCode = (formData.countryCode || '+961').replace('-US', '');
+    const formattedPhone = formData.phone.trim()
+      ? `${dialCode} ${formData.phone.trim()}`
+      : '';
 
     try {
       const payload = new FormData();
       payload.append('email', email.trim());
       payload.append('first_name', formData.first_name.trim());
       payload.append('last_name', formData.last_name.trim());
-      payload.append('phone', formData.phone.trim());
+      payload.append('phone', formattedPhone);
       payload.append('job_id', String(formData.job_id));
       payload.append('consent_given', String(formData.consent_given));
       payload.append('screening_answers', JSON.stringify(formData.screening_answers));
@@ -364,9 +522,12 @@ export default function App() {
         return;
       }
 
+      const data = await res.json().catch(() => null);
+      appendLocalApplication(formattedPhone, data?.id ?? data?.application_id ?? null);
       setStep('success');
       triggerToast('success', 'Application submitted successfully.');
     } catch {
+      appendLocalApplication(formattedPhone);
       setStep('success');
       triggerToast('success', 'Application saved locally.');
     } finally {
@@ -377,7 +538,10 @@ export default function App() {
   if (authChecking) {
     return (
       <div className="min-h-screen bg-[#FBF9F5] text-[#796E65] font-sans flex items-center justify-center text-sm px-4">
-        Verifying session...
+        <span className="inline-flex items-center gap-2.5">
+          <span className="w-2 h-2 rounded-full bg-[#C86D51] animate-ping" />
+          Verifying session...
+        </span>
       </div>
     );
   }
@@ -385,11 +549,19 @@ export default function App() {
   if (page === 'login') {
     return (
       <RecruiterLogin
+        portalType={loginPortal}
         onBack={() => setPage('public')}
         onLoginSuccess={(user) => {
-          setCurrentUser(user);
+          const normalizedUser =
+            loginPortal === 'employee' && !user?.role
+              ? { ...user, role: 'candidate' }
+              : user;
+          setCurrentUser(normalizedUser);
           setPage('workspace');
-          triggerToast('success', `Welcome back, ${user?.name || user?.email || 'Recruiter'}.`);
+          triggerToast(
+            'success',
+            `Welcome back, ${normalizedUser?.name || normalizedUser?.email || 'User'}.`
+          );
         }}
       />
     );
@@ -399,11 +571,26 @@ export default function App() {
     if (!currentUser) {
       return (
         <RecruiterLogin
+          portalType={loginPortal}
           onBack={() => setPage('public')}
           onLoginSuccess={(user) => {
-            setCurrentUser(user);
+            const normalizedUser =
+              loginPortal === 'employee' && !user?.role
+                ? { ...user, role: 'candidate' }
+                : user;
+            setCurrentUser(normalizedUser);
             setPage('workspace');
           }}
+        />
+      );
+    }
+
+    if (!isStaffRole(currentUser)) {
+      return (
+        <CandidateDashboard
+          currentUser={currentUser}
+          onBrowseRoles={handleBrowseRoles}
+          onLogout={handleLogout}
         />
       );
     }
@@ -413,6 +600,8 @@ export default function App() {
         currentUser={currentUser}
         jobs={jobs}
         setJobs={setJobs}
+        applications={applications}
+        setApplications={setApplications}
         onLogout={handleLogout}
       />
     );
@@ -420,12 +609,42 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-[#FBF9F5] text-[#2C2825] font-serif flex flex-col justify-between selection:bg-[#D4A373] selection:text-white">
+      <style>{`
+        @keyframes hlFadeUp {
+          from {
+            opacity: 0;
+            transform: translateY(14px);
+          }
+          to {
+            opacity: 1;
+            transform: translateY(0);
+          }
+        }
+        @keyframes hlPopIn {
+          from {
+            opacity: 0;
+            transform: translateY(8px) scale(0.985);
+          }
+          to {
+            opacity: 1;
+            transform: translateY(0) scale(1);
+          }
+        }
+        .hl-fade-up {
+          opacity: 0;
+          animation: hlFadeUp 0.6s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+        }
+        .hl-pop-in {
+          animation: hlPopIn 0.28s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+        }
+      `}</style>
+
       {/* Toast Notification */}
       {toast && (
         <div
           role="status"
           aria-live="polite"
-          className={`fixed bottom-5 right-5 z-50 max-w-sm px-4 py-3 rounded-2xl border shadow-md font-sans text-xs flex items-center justify-between gap-3 ${toast.type === 'error'
+          className={`hl-pop-in fixed bottom-5 right-5 z-50 max-w-sm px-4 py-3 rounded-2xl border shadow-md font-sans text-xs flex items-center justify-between gap-3 ${toast.type === 'error'
             ? 'bg-[#FBF9F5] border-[#C86D51] text-[#A65D37]'
             : 'bg-[#2C2825] border-[#2C2825] text-[#FBF9F5]'
             }`}
@@ -434,7 +653,7 @@ export default function App() {
           <button
             type="button"
             onClick={() => setToast(null)}
-            className="opacity-75 hover:opacity-100 shrink-0"
+            className="opacity-75 hover:opacity-100 shrink-0 transition"
             aria-label="Dismiss notification"
           >
             ✕
@@ -442,28 +661,99 @@ export default function App() {
         </div>
       )}
 
+      {/* Role Selector Modal (Employee vs Recruiter) */}
+      {showRoleModal && (
+        <div
+          onClick={() => setShowRoleModal(false)}
+          className="fixed inset-0 bg-[#2C2825]/40 backdrop-blur-xs z-40 flex items-center justify-center p-4 transition-opacity duration-200"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="hl-pop-in max-w-md w-full bg-[#FBF9F5] border border-[#EBE5DE] rounded-3xl p-6 sm:p-8 shadow-lg space-y-6 text-left"
+          >
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <span className="text-xs font-sans tracking-widest text-[#A65D37] uppercase">
+                  Sign In
+                </span>
+                <h2 className="text-2xl font-normal text-[#2C2825] mt-1">
+                  Who is signing in?
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowRoleModal(false)}
+                className="text-xs font-sans text-[#8C7A6B] hover:text-[#2C2825] transition"
+              >
+                Close ✕
+              </button>
+            </div>
+
+            <div className="space-y-3 font-sans">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowRoleModal(false);
+                  setLoginPortal('employee');
+                  setPage('login');
+                }}
+                className="w-full p-4 rounded-2xl bg-[#F3EFEA] hover:bg-[#EFEAE3] border border-[#EBE5DE] hover:border-[#C86D51] text-left transition-all duration-200 hover:-translate-y-0.5 flex items-center justify-between gap-4 group"
+              >
+                <div>
+                  <p className="text-sm font-medium text-[#2C2825]">
+                    I&apos;m an Employee / Candidate
+                  </p>
+                  <p className="text-xs text-[#796E65] mt-0.5">
+                    Sign in to view your application history and track status.
+                  </p>
+                </div>
+                <span className="text-sm text-[#C86D51] group-hover:translate-x-1 transition-transform duration-200">
+                  &rarr;
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setShowRoleModal(false);
+                  setLoginPortal('recruiter');
+                  setPage('login');
+                }}
+                className="w-full p-4 rounded-2xl bg-[#F3EFEA] hover:bg-[#EFEAE3] border border-[#EBE5DE] hover:border-[#C86D51] text-left transition-all duration-200 hover:-translate-y-0.5 flex items-center justify-between gap-4 group"
+              >
+                <div>
+                  <p className="text-sm font-medium text-[#2C2825]">
+                    I&apos;m a Recruiter
+                  </p>
+                  <p className="text-xs text-[#796E65] mt-0.5">
+                    Sign in to manage open roles, review CVs, and move pipeline stages.
+                  </p>
+                </div>
+                <span className="text-sm text-[#C86D51] group-hover:translate-x-1 transition-transform duration-200">
+                  &rarr;
+                </span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Navbar */}
-      <header className="w-full border-b border-[#EBE5DE] px-4 sm:px-8 py-4 sm:py-5 flex justify-between items-center gap-3 bg-[#FBF9F5]/85 backdrop-blur-sm sticky top-0 z-20">
-        <div className="flex items-center gap-2.5 shrink-0">
-          <div className="w-2.5 h-2.5 bg-[#C86D51] rounded-full"></div>
+      <header className="sticky top-0 z-30 w-full bg-[#FBF9F5]/90 backdrop-blur-md border-b border-[#EBE5DE] px-4 sm:px-8 py-4 sm:py-5 flex justify-between items-center transition-colors">
+        <div
+          className="flex items-center gap-2.5 shrink-0 group cursor-pointer"
+          onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
+        >
           <span className="font-medium tracking-wide text-lg text-[#2C2825]">HireLoop</span>
         </div>
 
-        <div className="flex items-center gap-2 sm:gap-3 font-sans">
+        <div className="flex items-center font-sans">
           <button
             type="button"
-            onClick={() => openApplicationModal(null, 'lookup')}
-            className="text-xs px-3 sm:px-3.5 py-2 rounded-lg bg-[#F3EFEA] hover:bg-[#EBE5DE] text-[#2C2825] border border-[#EBE5DE] transition whitespace-nowrap"
+            onClick={() => (currentUser ? setPage('workspace') : setShowRoleModal(true))}
+            className="text-xs px-4 py-2 rounded-lg bg-[#C86D51] hover:bg-[#B35C41] text-white font-medium transition-all duration-200 hover:-translate-y-0.5 hover:shadow-xs active:translate-y-0"
           >
-            Track status
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setPage(currentUser ? 'workspace' : 'login')}
-            className="text-xs px-3.5 sm:px-4 py-2 rounded-lg bg-[#C86D51] hover:bg-[#B35C41] text-white transition whitespace-nowrap"
-          >
-            Recruiter Login &rarr;
+            {currentUser ? 'Open Workspace →' : 'Sign In →'}
           </button>
         </div>
       </header>
@@ -472,21 +762,28 @@ export default function App() {
       <main className="flex-1">
         <section className="w-full px-4 sm:px-8 pt-14 sm:pt-20 pb-14 sm:pb-16 border-b border-[#EBE5DE]">
           <div className="max-w-4xl mx-auto text-left space-y-6 sm:space-y-7">
-            <h1 className="text-4xl sm:text-6xl font-normal tracking-tight text-[#2C2825] leading-[1.12]">
+            <h1
+              style={{ animationDelay: '60ms' }}
+              className="hl-fade-up text-4xl sm:text-6xl font-normal tracking-tight text-[#2C2825] leading-[1.12]"
+            >
               Recruitment, reimagined.
             </h1>
 
-            <p className="text-base sm:text-xl text-[#796E65] font-sans leading-relaxed font-light max-w-2xl">
+            <p
+              style={{ animationDelay: '160ms' }}
+              className="hl-fade-up text-base sm:text-xl text-[#796E65] font-sans leading-relaxed font-light max-w-2xl"
+            >
               A simple, practical workspace for candidate intake and applications—built to help small teams hire without the usual noise or friction.
             </p>
 
-            <div className="pt-2">
+            <div style={{ animationDelay: '260ms' }} className="hl-fade-up pt-2">
               <button
                 type="button"
                 onClick={handleBrowseRoles}
-                className="py-3.5 px-6 sm:px-7 bg-[#C86D51] hover:bg-[#B35C41] text-white font-sans font-medium rounded-xl transition text-sm shadow-sm inline-flex items-center gap-2"
+                className="group py-3.5 px-6 sm:px-7 bg-[#C86D51] hover:bg-[#B35C41] text-white font-sans font-medium rounded-xl transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md active:translate-y-0 text-sm shadow-sm inline-flex items-center gap-2"
               >
-                Explore open roles &rarr;
+                Explore open roles
+                <span className="transition-transform duration-200 group-hover:translate-x-1">&rarr;</span>
               </button>
             </div>
           </div>
@@ -495,34 +792,54 @@ export default function App() {
         {/* Pipeline Structure */}
         <section className="w-full px-4 sm:px-8 py-14 sm:py-16">
           <div className="max-w-4xl mx-auto space-y-8">
-            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2 text-left">
+            <div
+              style={{ animationDelay: '220ms' }}
+              className="hl-fade-up flex flex-col sm:flex-row sm:items-end justify-between gap-2 text-left"
+            >
               <div>
                 <span className="text-xs font-sans tracking-widest text-[#A65D37] uppercase">How It Moves</span>
                 <h2 className="text-2xl sm:text-3xl font-normal text-[#2C2825] mt-1">Every stage in one place.</h2>
               </div>
             </div>
 
-            <div className="bg-[#F3EFEA] border border-[#EBE5DE] rounded-3xl overflow-hidden grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-[#EBE5DE]">
-              {pipelineStages.map((stage) => (
-                <div
-                  key={stage.number}
-                  className="p-6 sm:p-7 text-left flex flex-col justify-between space-y-5 hover:bg-[#EFEAE3] transition"
-                >
-                  <div className="flex items-center gap-3">
-                    <span className="w-8 h-8 rounded-full bg-[#FBF9F5] border border-[#EBE5DE] text-[#A65D37] font-sans text-xs font-medium flex items-center justify-center shrink-0">
-                      {stage.number}
-                    </span>
-                    <div className="h-px flex-1 bg-[#DED6CC]"></div>
-                  </div>
+            <div
+              style={{ animationDelay: '300ms' }}
+              className="hl-fade-up bg-[#F3EFEA] border border-[#EBE5DE] rounded-3xl overflow-hidden grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-[#EBE5DE]"
+            >
+              {pipelineStages.map((stage, idx) => {
+                const isSelected = activeStageIdx === idx;
+                return (
+                  <div
+                    key={stage.number}
+                    onMouseEnter={() => setActiveStageIdx(idx)}
+                    onClick={() => setActiveStageIdx(idx)}
+                    className={`cursor-pointer p-6 sm:p-7 text-left flex flex-col justify-between space-y-5 transition-all duration-200 ${isSelected ? 'bg-[#EFEAE3]' : 'hover:bg-[#EFEAE3]/70'
+                      }`}
+                  >
+                    <div className="flex items-center gap-3">
+                      <span
+                        className={`w-8 h-8 rounded-full border font-sans text-xs font-medium flex items-center justify-center shrink-0 transition-all duration-200 ${isSelected
+                          ? 'bg-[#C86D51] border-[#C86D51] text-white scale-105'
+                          : 'bg-[#FBF9F5] border-[#EBE5DE] text-[#A65D37]'
+                          }`}
+                      >
+                        {stage.number}
+                      </span>
+                      <div
+                        className={`h-px flex-1 transition-colors duration-300 ${isSelected ? 'bg-[#C86D51]/50' : 'bg-[#DED6CC]'
+                          }`}
+                      />
+                    </div>
 
-                  <div className="space-y-2">
-                    <h3 className="text-xl font-normal text-[#2C2825]">
-                      {stage.title}
-                    </h3>
-                    <p className="text-xs font-sans text-[#796E65] leading-relaxed">{stage.detail}</p>
+                    <div className="space-y-2">
+                      <h3 className="text-xl font-normal text-[#2C2825]">
+                        {stage.title}
+                      </h3>
+                      <p className="text-xs font-sans text-[#796E65] leading-relaxed">{stage.detail}</p>
+                    </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </div>
         </section>
@@ -545,30 +862,36 @@ export default function App() {
                 value={roleSearch}
                 onChange={(e) => setRoleSearch(e.target.value)}
                 placeholder="Search role, company, or team..."
-                className="w-full sm:w-64 px-4 py-2.5 bg-[#F3EFEA] text-[#2C2825] placeholder-[#B5A89E] border border-[#EBE5DE] rounded-xl font-sans text-xs focus:outline-none focus:ring-1 focus:ring-[#C86D51]"
+                className="w-full sm:w-64 px-4 py-2.5 bg-[#F3EFEA] text-[#2C2825] placeholder-[#B5A89E] border border-[#EBE5DE] rounded-xl font-sans text-xs focus:outline-none focus:bg-white focus:ring-2 focus:ring-[#C86D51]/25 focus:border-[#C86D51] transition-all duration-200"
               />
             </div>
 
             {filteredOpenJobs.length === 0 ? (
-              <div className="bg-[#F3EFEA] border border-[#EBE5DE] rounded-3xl p-8 font-sans text-sm text-[#796E65]">
+              <div className="hl-pop-in bg-[#F3EFEA] border border-[#EBE5DE] rounded-3xl p-8 font-sans text-sm text-[#796E65]">
                 No matching open roles found.
               </div>
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-                {filteredOpenJobs.map((job) => (
+                {filteredOpenJobs.map((job, idx) => (
                   <div
                     key={job.id}
+                    style={{ animationDelay: `${idx * 75}ms` }}
                     onClick={() => handleSelectRole(job.id)}
-                    className="cursor-pointer bg-[#F3EFEA] hover:bg-[#EFEAE3] border border-[#EBE5DE] rounded-3xl p-5 sm:p-6 flex flex-col justify-between space-y-5 transition"
+                    className="hl-fade-up group cursor-pointer bg-[#F3EFEA] hover:bg-[#EFEAE3] hover:border-[#D4C7B8] hover:-translate-y-1 border border-[#EBE5DE] rounded-3xl p-5 sm:p-6 flex flex-col justify-between space-y-5 transition-all duration-200 shadow-2xs hover:shadow-md"
                   >
-                    <div className="space-y-2">
-                      <div className="flex items-center justify-between gap-2 text-[11px] font-sans uppercase tracking-wider text-[#A65D37]">
-                        <span>{job.company || 'Hiring Team'}</span>
+                    <div className="space-y-2 font-sans">
+                      <div className="flex items-center justify-between gap-2 text-[11px] uppercase tracking-wider text-[#A65D37]">
+                        <span className="inline-flex items-center gap-1.5">
+                          <span className="w-1.5 h-1.5 rounded-full bg-[#C86D51] transition-transform duration-200 group-hover:scale-125" />
+                          {job.company || 'Hiring Team'}
+                        </span>
                         {job.department && <span>{job.department}</span>}
                       </div>
-                      <h3 className="text-xl font-normal text-[#2C2825]">{job.title}</h3>
+                      <h3 className="font-serif text-xl font-normal text-[#2C2825] transition-colors duration-200 group-hover:text-[#A65D37]">
+                        {job.title}
+                      </h3>
                       {job.description && (
-                        <p className="text-xs font-sans text-[#796E65] leading-relaxed">
+                        <p className="text-xs text-[#796E65] leading-relaxed">
                           {job.description}
                         </p>
                       )}
@@ -579,7 +902,7 @@ export default function App() {
                         {(job.skills || []).map((skill, i) => (
                           <span
                             key={i}
-                            className="text-[11px] px-2.5 py-0.5 rounded-lg bg-[#FBF9F5] border border-[#EBE5DE] text-[#796E65]"
+                            className="text-[11px] px-2.5 py-1 rounded-full bg-[#FBF9F5] border border-[#EBE5DE] text-[#796E65]"
                           >
                             {skill.name}
                           </span>
@@ -592,7 +915,7 @@ export default function App() {
                           e.stopPropagation();
                           handleSelectRole(job.id);
                         }}
-                        className="text-xs font-medium px-4 py-2 rounded-xl bg-[#C86D51] hover:bg-[#B35C41] text-white transition shrink-0"
+                        className="text-xs font-medium px-4 py-2 rounded-xl bg-[#C86D51] hover:bg-[#B35C41] text-white transition-all duration-200 group-hover:translate-x-0.5 shrink-0"
                       >
                         Apply &rarr;
                       </button>
@@ -607,7 +930,7 @@ export default function App() {
         {/* Application & Status Lookup Panel */}
         {showForm && (
           <section id="apply-section" className="py-12 sm:py-14 px-4 sm:px-6 flex items-center justify-center border-t border-[#EBE5DE] bg-[#F6F2EC]/60">
-            <div className="max-w-xl w-full bg-[#F3EFEA] border border-[#EBE5DE] rounded-3xl p-6 sm:p-10 shadow-sm space-y-7 text-left">
+            <div className="hl-pop-in max-w-xl w-full bg-[#F3EFEA] border border-[#EBE5DE] rounded-3xl p-6 sm:p-10 shadow-sm space-y-7 text-left">
 
               {selectedJob && step !== 'status' && (
                 <div className="p-3.5 rounded-2xl bg-[#FBF9F5] border border-[#EBE5DE] flex items-center justify-between gap-3 font-sans">
@@ -620,7 +943,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={handleBrowseRoles}
-                    className="text-xs text-[#796E65] hover:text-[#2C2825] underline shrink-0"
+                    className="text-xs text-[#796E65] hover:text-[#2C2825] underline shrink-0 transition"
                   >
                     Change role
                   </button>
@@ -628,7 +951,7 @@ export default function App() {
               )}
 
               {step === 'lookup' && (
-                <div className="space-y-6">
+                <div key="step-lookup" className="hl-pop-in space-y-6">
                   <div className="flex justify-between items-start gap-4">
                     <div className="space-y-2">
                       <span className="text-xs font-sans tracking-widest text-[#A65D37] uppercase">
@@ -649,29 +972,40 @@ export default function App() {
                   </div>
 
                   {lookupError && (
-                    <div className="p-3 rounded-xl bg-[#FBF9F5] border border-[#C86D51] text-xs font-sans text-[#A65D37]">
+                    <div className="hl-pop-in p-3 rounded-xl bg-[#FBF9F5] border border-[#C86D51] text-xs font-sans text-[#A65D37]">
                       {lookupError}
                     </div>
                   )}
 
-                  <form onSubmit={handleEmailLookup} className="space-y-4 font-sans">
+                  <form noValidate onSubmit={handleEmailLookup} className="space-y-4 font-sans">
                     <div>
                       <label className="block text-xs font-medium text-[#796E65] mb-2 uppercase tracking-wider">
                         Email Address
                       </label>
                       <input
                         type="email"
-                        required
                         value={email}
-                        onChange={(e) => setEmail(e.target.value)}
+                        onChange={(e) => {
+                          setEmail(e.target.value);
+                          if (emailError) setEmailError('');
+                        }}
                         placeholder="name@example.com"
-                        className="w-full px-4 py-3.5 bg-[#FBF9F5] text-[#2C2825] placeholder-[#B5A89E] border border-[#EBE5DE] rounded-xl focus:outline-none focus:ring-1 focus:ring-[#C86D51] text-sm transition"
+                        className={`w-full px-4 py-3.5 bg-[#FBF9F5] text-[#2C2825] placeholder-[#B5A89E] border rounded-xl focus:outline-none focus:bg-white focus:ring-2 focus:ring-[#C86D51]/25 text-sm transition-all duration-200 ${emailError
+                          ? 'border-[#C86D51]'
+                          : 'border-[#EBE5DE] focus:border-[#C86D51]'
+                          }`}
                       />
+                      {emailError && (
+                        <p className="hl-pop-in mt-2 text-xs text-[#A65D37] bg-[#F5E4DE]/70 border border-[#E7C6B9] rounded-xl px-3 py-2 flex items-center gap-2">
+                          <span className="w-1.5 h-1.5 rounded-full bg-[#C86D51] shrink-0" />
+                          <span>{emailError}</span>
+                        </p>
+                      )}
                     </div>
                     <button
                       type="submit"
                       disabled={lookupLoading}
-                      className="w-full py-3.5 px-6 bg-[#C86D51] hover:bg-[#B35C41] disabled:opacity-60 text-white font-medium rounded-xl transition text-sm shadow-sm flex items-center justify-center gap-2"
+                      className="w-full py-3.5 px-6 bg-[#C86D51] hover:bg-[#B35C41] disabled:opacity-60 text-white font-medium rounded-xl transition-all duration-200 hover:-translate-y-0.5 active:translate-y-0 text-sm shadow-sm flex items-center justify-center gap-2"
                     >
                       {lookupLoading ? 'Checking email...' : 'Continue →'}
                     </button>
@@ -680,7 +1014,7 @@ export default function App() {
               )}
 
               {step === 'status' && (
-                <div className="space-y-6 font-sans">
+                <div key="step-status" className="hl-pop-in space-y-6 font-sans">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-[#EBE5DE] pb-4">
                     <div>
                       <span className="text-xs tracking-widest text-[#A65D37] uppercase">
@@ -702,7 +1036,7 @@ export default function App() {
                       return (
                         <div
                           key={appItem.id || index}
-                          className="p-4 rounded-2xl bg-[#FBF9F5] border border-[#EBE5DE] flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                          className="p-4 rounded-2xl bg-[#FBF9F5] border border-[#EBE5DE] flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-all duration-200 hover:border-[#D4C7B8]"
                         >
                           <div className="space-y-1">
                             <p className="text-sm font-medium text-[#2C2825]">
@@ -710,7 +1044,7 @@ export default function App() {
                             </p>
                             <p className="text-xs text-[#8C7A6B]">
                               {appItem.company ? `${appItem.company} · ` : ''}
-                              Updated {appItem.updated_at || appItem.applied_at || 'recently'}
+                              Updated {appItem.updated_at || appItem.updatedAt || appItem.applied_at || appItem.appliedAt || 'recently'}
                             </p>
                           </div>
                           <span className={`text-xs font-medium px-3 py-1 rounded-full self-start sm:self-auto shrink-0 ${badgeStyle}`}>
@@ -725,7 +1059,7 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => setStep('lookup')}
-                      className="text-xs text-[#796E65] hover:text-[#2C2825] py-2 text-left"
+                      className="text-xs text-[#796E65] hover:text-[#2C2825] py-2 text-left transition"
                     >
                       &larr; Check another email
                     </button>
@@ -733,7 +1067,7 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => setStep('application')}
-                      className="px-5 py-2.5 bg-[#C86D51] hover:bg-[#B35C41] text-white text-xs font-medium rounded-xl transition"
+                      className="px-5 py-2.5 bg-[#C86D51] hover:bg-[#B35C41] text-white text-xs font-medium rounded-xl transition-all duration-200 hover:-translate-y-0.5"
                     >
                       Apply to another role &rarr;
                     </button>
@@ -742,7 +1076,7 @@ export default function App() {
               )}
 
               {step === 'application' && (
-                <div className="space-y-6">
+                <div key="step-application" className="hl-pop-in space-y-6">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-[#EBE5DE] pb-4 font-sans">
                     <div>
                       <span className="text-xs tracking-widest text-[#A65D37] uppercase">Step 02 / Details</span>
@@ -760,12 +1094,12 @@ export default function App() {
                   )}
 
                   {formError && (
-                    <div className="p-3 rounded-xl bg-[#FBF9F5] border border-[#C86D51] text-xs font-sans text-[#A65D37]">
+                    <div className="hl-pop-in p-3 rounded-xl bg-[#FBF9F5] border border-[#C86D51] text-xs font-sans text-[#A65D37]">
                       {formError}
                     </div>
                   )}
 
-                  <form onSubmit={handleFinalSubmit} className="space-y-4 font-sans">
+                  <form noValidate onSubmit={handleFinalSubmit} className="space-y-4 font-sans">
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                       <div>
                         <label className="block text-xs font-medium text-[#796E65] mb-1.5 uppercase tracking-wider">First Name</label>
@@ -775,7 +1109,7 @@ export default function App() {
                           value={formData.first_name}
                           onChange={(e) => setFormData({ ...formData, first_name: e.target.value })}
                           placeholder="Alex"
-                          className="w-full px-3.5 py-3 bg-[#FBF9F5] text-[#2C2825] border border-[#EBE5DE] rounded-xl focus:outline-none focus:ring-1 focus:ring-[#C86D51] text-sm"
+                          className="w-full px-3.5 py-3 bg-[#FBF9F5] text-[#2C2825] border border-[#EBE5DE] rounded-xl focus:outline-none focus:ring-2 focus:ring-[#C86D51]/25 focus:border-[#C86D51] text-sm transition"
                         />
                       </div>
                       <div>
@@ -786,51 +1120,81 @@ export default function App() {
                           value={formData.last_name}
                           onChange={(e) => setFormData({ ...formData, last_name: e.target.value })}
                           placeholder="Morgan"
-                          className="w-full px-3.5 py-3 bg-[#FBF9F5] text-[#2C2825] border border-[#EBE5DE] rounded-xl focus:outline-none focus:ring-1 focus:ring-[#C86D51] text-sm"
+                          className="w-full px-3.5 py-3 bg-[#FBF9F5] text-[#2C2825] border border-[#EBE5DE] rounded-xl focus:outline-none focus:ring-2 focus:ring-[#C86D51]/25 focus:border-[#C86D51] text-sm transition"
                         />
                       </div>
                     </div>
 
                     <div>
-                      <label className="block text-xs font-medium text-[#796E65] mb-1.5 uppercase tracking-wider">Phone Number</label>
-                      <input
-                        type="text"
-                        required
-                        value={formData.phone}
-                        onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
-                        placeholder="+961 XX XXX XXX"
-                        className="w-full px-3.5 py-3 bg-[#FBF9F5] text-[#2C2825] border border-[#EBE5DE] rounded-xl focus:outline-none focus:ring-1 focus:ring-[#C86D51] text-sm"
-                      />
+                      <label className="block text-xs font-medium text-[#796E65] mb-1.5 uppercase tracking-wider">
+                        Phone Number
+                      </label>
+                      <div className="flex items-center gap-2">
+                        <div className="relative shrink-0">
+                          <select
+                            value={formData.countryCode || '+961'}
+                            onChange={(e) => setFormData({ ...formData, countryCode: e.target.value })}
+                            aria-label="Country code"
+                            className="appearance-none h-[46px] pl-3.5 pr-9 bg-[#FBF9F5] text-[#2C2825] text-sm border border-[#EBE5DE] rounded-xl focus:outline-none focus:bg-white focus:ring-2 focus:ring-[#C86D51]/25 focus:border-[#C86D51] transition cursor-pointer"
+                          >
+                            {COUNTRY_CODES.map((c) => (
+                              <option key={c.iso} value={c.code}>
+                                {c.flag} {c.code.replace('-US', '')} ({c.iso})
+                              </option>
+                            ))}
+                          </select>
+
+                          <svg
+                            className="pointer-events-none w-4 h-4 text-[#796E65] absolute right-3 top-1/2 -translate-y-1/2"
+                            viewBox="0 0 20 20"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="1.75"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            aria-hidden="true"
+                          >
+                            <path d="M6 8l4 4 4-4" />
+                          </svg>
+                        </div>
+
+                        <input
+                          type="tel"
+                          inputMode="tel"
+                          required
+                          value={formData.phone}
+                          onChange={(e) => {
+                            const cleaned = e.target.value.replace(/[^0-9\s-]/g, '');
+                            setFormData({ ...formData, phone: cleaned });
+                          }}
+                          placeholder="XX XXX XXX"
+                          className="w-full h-[46px] px-3.5 bg-[#FBF9F5] text-[#2C2825] placeholder-[#B5A89E] text-sm border border-[#EBE5DE] rounded-xl focus:outline-none focus:bg-white focus:ring-2 focus:ring-[#C86D51]/25 focus:border-[#C86D51] transition"
+                        />
+                      </div>
                     </div>
 
                     {/* CV Upload */}
                     <div>
                       <label className="block text-xs font-medium text-[#796E65] mb-1.5 uppercase tracking-wider">
-                        Resume / CV (PDF, DOC, DOCX · Max 5 MB)
+                        Resume / CV (PDF, DOC, DOCX · Max 5 MB) *
                       </label>
-                      <div className="p-4 bg-[#FBF9F5] border border-dashed border-[#DED6CC] rounded-xl space-y-2">
-                        <input
-                          type="file"
-                          accept=".pdf,.doc,.docx,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-                          onChange={handleCvChange}
-                          className="block w-full text-xs text-[#796E65] file:mr-3 file:py-2 file:px-3.5 file:rounded-lg file:border-0 file:text-xs file:font-medium file:bg-[#EBE5DE] file:text-[#2C2825] hover:file:bg-[#DED6CC] transition"
-                        />
-                        {cvFile && (
-                          <div className="flex items-center justify-between pt-1 text-xs text-[#2C2825]">
-                            <span className="truncate">
-                              Attached: <span className="font-medium">{cvFile.name}</span> ({(cvFile.size / 1024).toFixed(0)} KB)
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => setCvFile(null)}
-                              className="text-[#A65D37] hover:underline ml-2 shrink-0"
-                            >
-                              Remove
-                            </button>
-                          </div>
-                        )}
-                        {cvError && <p className="text-xs text-[#A65D37]">{cvError}</p>}
-                      </div>
+                      <input
+                        type="file"
+                        accept=".pdf,.doc,.docx,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                        onChange={handleCvChange}
+                        className="w-full px-3.5 py-2.5 bg-[#FBF9F5] text-xs text-[#796E65] border border-dashed border-[#DED6CC] hover:border-[#C86D51] rounded-xl file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-medium file:bg-[#EBE5DE] file:text-[#2C2825] hover:file:bg-[#DED6CC] cursor-pointer transition-colors"
+                      />
+                      {cvFile && !cvError && (
+                        <p className="hl-pop-in mt-1.5 text-xs text-[#2F5D46]">
+                          Attached: {cvFile.name}
+                        </p>
+                      )}
+                      {cvError && (
+                        <p className="hl-pop-in mt-2 text-xs text-[#A65D37] bg-[#F5E4DE]/70 border border-[#E7C6B9] rounded-xl px-3 py-2 flex items-center gap-2">
+                          <span className="w-1.5 h-1.5 rounded-full bg-[#C86D51] shrink-0" />
+                          <span>{cvError}</span>
+                        </p>
+                      )}
                     </div>
 
                     {/* Screening Questions */}
@@ -857,7 +1221,7 @@ export default function App() {
                             })
                           }
                           placeholder="Key technologies, projects, or roles..."
-                          className="w-full px-3.5 py-2.5 bg-[#FBF9F5] text-[#2C2825] border border-[#EBE5DE] rounded-xl focus:outline-none focus:ring-1 focus:ring-[#C86D51] text-sm"
+                          className="w-full px-3.5 py-2.5 bg-[#FBF9F5] text-[#2C2825] border border-[#EBE5DE] rounded-xl focus:outline-none focus:ring-2 focus:ring-[#C86D51]/25 focus:border-[#C86D51] text-sm transition"
                         />
                       </div>
 
@@ -866,26 +1230,40 @@ export default function App() {
                           <label className="block text-xs font-medium text-[#796E65] mb-1.5">
                             Earliest Availability *
                           </label>
-                          <select
-                            value={formData.screening_answers.availability}
-                            onChange={(e) =>
-                              setFormData({
-                                ...formData,
-                                screening_answers: {
-                                  ...formData.screening_answers,
-                                  availability: e.target.value,
-                                },
-                              })
-                            }
-                            className="w-full px-3.5 py-2.5 bg-[#FBF9F5] text-[#2C2825] border border-[#EBE5DE] rounded-xl focus:outline-none focus:ring-1 focus:ring-[#C86D51] text-sm"
-                          >
-                            <option value="Immediate">Immediate</option>
-                            <option value="2 weeks notice">2 weeks notice</option>
-                            <option value="1 month notice">1 month notice</option>
-                            <option value="Flexible / Summer">Flexible / Summer</option>
-                          </select>
-                        </div>
+                          <div className="relative">
+                            <select
+                              value={formData.screening_answers.availability}
+                              onChange={(e) =>
+                                setFormData({
+                                  ...formData,
+                                  screening_answers: {
+                                    ...formData.screening_answers,
+                                    availability: e.target.value,
+                                  },
+                                })
+                              }
+                              className="appearance-none w-full h-[46px] pl-3.5 pr-9 bg-[#FBF9F5] text-[#2C2825] text-sm border border-[#EBE5DE] rounded-xl focus:outline-none focus:bg-white focus:ring-2 focus:ring-[#C86D51]/25 focus:border-[#C86D51] transition cursor-pointer"
+                            >
+                              <option value="Immediate">Immediate</option>
+                              <option value="2 weeks notice">2 weeks notice</option>
+                              <option value="1 month notice">1 month notice</option>
+                              <option value="Flexible / Summer">Flexible / Summer</option>
+                            </select>
 
+                            <svg
+                              className="pointer-events-none w-4 h-4 text-[#796E65] absolute right-3 top-1/2 -translate-y-1/2"
+                              viewBox="0 0 20 20"
+                              fill="none"
+                              stroke="currentColor"
+                              strokeWidth="1.75"
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                              aria-hidden="true"
+                            >
+                              <path d="M6 8l4 4 4-4" />
+                            </svg>
+                          </div>
+                        </div>
                         <div>
                           <label className="block text-xs font-medium text-[#796E65] mb-1.5">
                             GitHub / Portfolio Link (Optional)
@@ -903,27 +1281,41 @@ export default function App() {
                               })
                             }
                             placeholder="https://github.com/username"
-                            className="w-full px-3.5 py-2.5 bg-[#FBF9F5] text-[#2C2825] border border-[#EBE5DE] rounded-xl focus:outline-none focus:ring-1 focus:ring-[#C86D51] text-sm"
+                            className="w-full px-3.5 py-2.5 bg-[#FBF9F5] text-[#2C2825] border border-[#EBE5DE] rounded-xl focus:outline-none focus:ring-2 focus:ring-[#C86D51]/25 focus:border-[#C86D51] text-sm transition"
                           />
                         </div>
                       </div>
                     </div>
 
                     {/* Consent Checkbox */}
-                    <label className="flex items-start gap-3 p-3.5 bg-[#FBF9F5] border border-[#EBE5DE] rounded-xl cursor-pointer">
-                      <input
-                        type="checkbox"
-                        required
-                        checked={formData.consent_given}
-                        onChange={(e) =>
-                          setFormData({ ...formData, consent_given: e.target.checked })
-                        }
-                        className="mt-0.5 accent-[#C86D51]"
-                      />
-                      <span className="text-xs text-[#796E65] leading-relaxed">
-                        I consent to HireLoop storing and processing my personal information and CV for recruitment and evaluation purposes. *
-                      </span>
-                    </label>
+                    <div>
+                      <label
+                        className={`flex items-start gap-3 p-3.5 bg-[#FBF9F5] border rounded-xl cursor-pointer transition ${consentError ? 'border-[#C86D51]' : 'border-[#EBE5DE] hover:border-[#D4C7B8]'
+                          }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={Boolean(formData.consent_given)}
+                          onChange={(e) => {
+                            setFormData({ ...formData, consent_given: e.target.checked });
+                            if (e.target.checked && consentError) {
+                              setConsentError('');
+                            }
+                          }}
+                          className="mt-0.5 w-4 h-4 rounded border-[#D4C7B8] accent-[#C86D51] cursor-pointer shrink-0"
+                        />
+                        <span className="text-xs text-[#796E65] leading-relaxed">
+                          I consent to HireLoop storing and processing my personal information and CV for recruitment and evaluation purposes. *
+                        </span>
+                      </label>
+
+                      {consentError && (
+                        <p className="hl-pop-in mt-2 text-xs text-[#A65D37] bg-[#F5E4DE]/70 border border-[#E7C6B9] rounded-xl px-3 py-2 flex items-center gap-2">
+                          <span className="w-1.5 h-1.5 rounded-full bg-[#C86D51] shrink-0" />
+                          <span>{consentError}</span>
+                        </p>
+                      )}
+                    </div>
 
                     <div className="pt-4 flex flex-col-reverse sm:flex-row justify-between items-stretch sm:items-center gap-3">
                       <button
@@ -937,7 +1329,11 @@ export default function App() {
                       <button
                         type="submit"
                         disabled={submitting}
-                        className="px-6 py-3 bg-[#C86D51] hover:bg-[#B35C41] disabled:opacity-60 text-white font-medium rounded-xl transition text-sm shadow-sm"
+                        aria-disabled={!formData.consent_given}
+                        className={`px-6 py-3 text-white font-medium rounded-xl transition-all duration-200 hover:-translate-y-0.5 active:translate-y-0 text-sm shadow-sm disabled:opacity-60 ${formData.consent_given
+                          ? 'bg-[#C86D51] hover:bg-[#B35C41]'
+                          : 'bg-[#C86D51]/60 hover:bg-[#C86D51]/75'
+                          }`}
                       >
                         {submitting ? 'Submitting...' : 'Submit Application →'}
                       </button>
@@ -947,14 +1343,14 @@ export default function App() {
               )}
 
               {step === 'success' && (
-                <div className="text-center space-y-6 py-4 font-sans">
-                  <div className="w-12 h-12 rounded-full bg-[#EBE5DE] text-[#A65D37] flex items-center justify-center mx-auto text-lg">
+                <div key="step-success" className="hl-pop-in text-center space-y-6 py-4 font-sans">
+                  <div className="w-12 h-12 rounded-full bg-[#EBE5DE] text-[#A65D37] flex items-center justify-center mx-auto text-lg shadow-2xs">
                     ✓
                   </div>
                   <div className="space-y-2">
-                    <h2 className="text-2xl font-normal text-[#2C2825]">You're all set</h2>
+                    <h2 className="text-2xl font-normal text-[#2C2825]">You&apos;re all set</h2>
                     <p className="text-sm text-[#796E65] leading-relaxed max-w-sm mx-auto">
-                      Your application{selectedJob ? ` for ${selectedJob.title}` : ''} has been recorded for <span className="font-medium text-[#2C2825]">{email}</span>. We'll be in touch soon.
+                      Your application{selectedJob ? ` for ${selectedJob.title}` : ''} has been recorded for <span className="font-medium text-[#2C2825]">{email}</span>. We&apos;ll be in touch soon.
                     </p>
                   </div>
                   <button
@@ -963,15 +1359,18 @@ export default function App() {
                       setShowForm(false);
                       setStep('lookup');
                       setEmail('');
+                      setEmailError('');
                       setCandidateExists(false);
                       setCandidateApplications([]);
                       setLookupError('');
                       setCvFile(null);
                       setCvError('');
                       setFormError('');
+                      setConsentError('');
                       setFormData({
                         first_name: '',
                         last_name: '',
+                        countryCode: '+961',
                         phone: '',
                         job_id: '1',
                         consent_given: false,
@@ -982,7 +1381,7 @@ export default function App() {
                         },
                       });
                     }}
-                    className="py-3 px-6 bg-[#EBE5DE] hover:bg-[#DED6CC] text-[#2C2825] text-xs font-medium rounded-xl transition"
+                    className="py-3 px-6 bg-[#EBE5DE] hover:bg-[#DED6CC] text-[#2C2825] text-xs font-medium rounded-xl transition-all duration-200 hover:-translate-y-0.5"
                   >
                     Back to open roles
                   </button>
@@ -1015,16 +1414,19 @@ export default function App() {
                       onClick={() => setOpenFaq(isOpen ? null : idx)}
                       className="w-full py-3.5 flex items-center justify-between gap-4 text-left group transition"
                     >
-                      <span className="text-sm font-medium text-[#2C2825] group-hover:text-[#A65D37] transition">
+                      <span className="text-sm font-medium text-[#2C2825] group-hover:text-[#A65D37] transition-colors">
                         {item.q}
                       </span>
-                      <span className="text-base text-[#C86D51] shrink-0">
+                      <span
+                        className={`text-base text-[#C86D51] shrink-0 transition-transform duration-200 ${isOpen ? 'rotate-180' : ''
+                          }`}
+                      >
                         {isOpen ? '−' : '+'}
                       </span>
                     </button>
 
                     {isOpen && (
-                      <div className="pb-4 pr-4 sm:pr-8 text-xs text-[#796E65] leading-relaxed">
+                      <div className="hl-pop-in pb-4 pr-4 sm:pr-8 text-xs text-[#796E65] leading-relaxed">
                         {item.a}
                       </div>
                     )}
@@ -1034,6 +1436,11 @@ export default function App() {
             </div>
           </div>
         </section>
+        <footer className="w-full border-t border-[#EBE5DE] px-4 sm:px-8 py-6 font-sans text-xs text-[#8C7A6B]">
+          <div className="max-w-4xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-2">
+            <span>©HireLoop</span>
+          </div>
+        </footer>
       </main>
     </div>
   );
