@@ -12,6 +12,12 @@ dist
 dist-ssr
 *.local
 
+# Code editor settings
+.vscode/
+.idea/
+*.swp
+*.swo
+schema-original-backup.sql
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json
