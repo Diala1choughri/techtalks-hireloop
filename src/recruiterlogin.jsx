@@ -4,9 +4,14 @@ import { setTokens, authFetch, clearTokens } from './auth';
 const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
 
 // TEMPORARY PREVIEW MODE: Flip to false once the backend database is connected (ZN)
-const DEMO_BYPASS = true;
+const DEMO_BYPASS = true; // has to be changed bas ta naamol l login api auth
 
-export default function RecruiterLogin({ onBack, onLoginSuccess }) {
+export default function RecruiterLogin({
+    portalType = 'recruiter',
+    onBack,
+    onLoginSuccess,
+}) {
+    const isEmployeePortal = portalType === 'employee';
     const [mode, setMode] = useState('login'); // 'login' | 'register'
     const [name, setName] = useState('');
     const [email, setEmail] = useState('');
@@ -28,13 +33,16 @@ export default function RecruiterLogin({ onBack, onLoginSuccess }) {
             return;
         }
 
-        // Temporary preview login so we can test the workspace & Kanban board without a backend
+        // Temporary preview login so we can test the workspace & dashboards without a backend
         if (DEMO_BYPASS) {
             onLoginSuccess({
-                id: 'demo-user-1',
-                name: name.trim() || email.split('@')[0] || 'Team Preview',
+                id: isEmployeePortal ? 'demo-candidate-1' : 'demo-user-1',
+                name:
+                    name.trim() ||
+                    email.split('@')[0] ||
+                    (isEmployeePortal ? 'Candidate Preview' : 'Team Preview'),
                 email: email.trim(),
-                role: 'HR', // Gives full create/edit/Kanban access for testing
+                role: isEmployeePortal ? 'candidate' : 'hr',
             });
             return;
         }
@@ -44,7 +52,12 @@ export default function RecruiterLogin({ onBack, onLoginSuccess }) {
             const endpoint = mode === 'register' ? '/auth/register' : '/auth/login';
             const payload =
                 mode === 'register'
-                    ? { name: name.trim(), email: email.trim(), password }
+                    ? {
+                        name: name.trim(),
+                        email: email.trim(),
+                        password,
+                        role: isEmployeePortal ? 'candidate' : 'recruiter',
+                    }
                     : { email: email.trim(), password };
 
             const authRes = await fetch(`${API_BASE}${endpoint}`, {
@@ -57,6 +70,7 @@ export default function RecruiterLogin({ onBack, onLoginSuccess }) {
 
             if (!authRes.ok) {
                 setError(
+                    authData.detail ||
                     authData.message ||
                     (mode === 'register'
                         ? 'Could not create your account.'
@@ -68,31 +82,30 @@ export default function RecruiterLogin({ onBack, onLoginSuccess }) {
             const accessToken = authData.access_token || authData.accessToken;
             const refreshToken = authData.refresh_token || authData.refreshToken;
 
-            if (!accessToken) {
-                setError('Login succeeded, but no access token was returned.');
-                return;
+            if (accessToken) {
+                setTokens(accessToken, refreshToken);
+
+                // Verify session and get authoritative user & role from /me when token auth is active
+                const meRes = await authFetch('/auth/me');
+                if (meRes.ok) {
+                    const meData = await meRes.json().catch(() => ({}));
+                    const verifiedUser = meData.user || meData;
+                    if (verifiedUser && verifiedUser.email) {
+                        onLoginSuccess(verifiedUser);
+                        return;
+                    }
+                }
             }
 
-            setTokens(accessToken, refreshToken);
-
-            // Verify session and get authoritative user & role from /me
-            const meRes = await authFetch('/auth/me');
-            if (!meRes.ok) {
+            // Current backend /api/auth/login returns { user: { user_id, company_id, name, email, role } }
+            const directUser = authData.user || (authData.email ? authData : null);
+            if (!directUser || !directUser.email) {
                 clearTokens();
-                setError('Session could not be verified with /me.');
+                setError('Login succeeded, but no valid user profile was returned.');
                 return;
             }
 
-            const meData = await meRes.json().catch(() => ({}));
-            const verifiedUser = meData.user || meData;
-
-            if (!verifiedUser || !verifiedUser.email) {
-                clearTokens();
-                setError('Invalid user profile returned from /me.');
-                return;
-            }
-
-            onLoginSuccess(verifiedUser);
+            onLoginSuccess(directUser);
         } catch {
             setError('Unable to reach the server. Please check your connection.');
         } finally {
@@ -106,7 +119,6 @@ export default function RecruiterLogin({ onBack, onLoginSuccess }) {
             {/* Top Navbar */}
             <header className="w-full border-b border-[#EBE5DE] px-8 py-5 flex justify-between items-center bg-[#FBF9F5]/85 backdrop-blur-sm">
                 <div className="flex items-center gap-2.5">
-                    <div className="w-2.5 h-2.5 bg-[#C86D51] rounded-full"></div>
                     <span className="font-medium tracking-wide text-lg text-[#2C2825]">HireLoop</span>
                 </div>
 
@@ -115,7 +127,7 @@ export default function RecruiterLogin({ onBack, onLoginSuccess }) {
                     onClick={onBack}
                     className="text-xs font-sans px-4 py-2 rounded-lg bg-[#EBE5DE] hover:bg-[#DED6CC] text-[#2C2825] transition"
                 >
-                    &larr; Candidate Portal
+                    &larr; Back to Roles
                 </button>
             </header>
 
@@ -125,21 +137,35 @@ export default function RecruiterLogin({ onBack, onLoginSuccess }) {
 
                     <div className="space-y-2">
                         <span className="text-xs font-sans tracking-widest text-[#A65D37] uppercase">
-                            {mode === 'login' ? 'Team Workspace' : 'Create Account'}
+                            {isEmployeePortal
+                                ? mode === 'login'
+                                    ? 'Candidate Portal'
+                                    : 'Candidate Account'
+                                : mode === 'login'
+                                    ? 'Team Workspace'
+                                    : 'Create Account'}
                         </span>
                         <h1 className="text-3xl font-normal text-[#2C2825]">
-                            {mode === 'login' ? 'Welcome back.' : 'Join the hiring team.'}
+                            {mode === 'login'
+                                ? 'Welcome back.'
+                                : isEmployeePortal
+                                    ? 'Create your applicant profile.'
+                                    : 'Join the hiring team.'}
                         </h1>
                         <p className="text-sm font-sans text-[#796E65] leading-relaxed">
-                            {mode === 'login'
-                                ? 'Sign in to manage open roles, review applicants, and move candidates forward.'
-                                : 'Set up your workspace profile to get started with the hiring team.'}
+                            {isEmployeePortal
+                                ? mode === 'login'
+                                    ? 'Sign in to view your application history and track live stage updates.'
+                                    : 'Create an account to keep track of your applications in one place.'
+                                : mode === 'login'
+                                    ? 'Sign in to manage open roles, review applicants, and move candidates forward.'
+                                    : 'Set up your workspace profile to get started with the hiring team.'}
                         </p>
                     </div>
 
                     {DEMO_BYPASS && (
                         <div className="p-3 rounded-xl bg-[#FBF9F5] border border-[#EBE5DE] text-xs font-sans text-[#796E65]">
-                            <span className="font-medium text-[#A65D37]">Preview Mode:</span> Enter any email and password to explore the workspace and Kanban board.
+                            <span className="font-medium text-[#A65D37]">Preview Mode:</span> Enter any email and password to explore the {isEmployeePortal ? 'Candidate Dashboard' : 'Recruiter Workspace'}.
                         </div>
                     )}
 
@@ -160,7 +186,7 @@ export default function RecruiterLogin({ onBack, onLoginSuccess }) {
                                     required
                                     value={name}
                                     onChange={(e) => setName(e.target.value)}
-                                    placeholder="Yasmina Haddad"
+                                    placeholder={isEmployeePortal ? 'Diala Choughari' : 'Yasmina Haddad'}
                                     className="w-full px-4 py-3 bg-[#FBF9F5] text-[#2C2825] placeholder-[#B5A89E] border border-[#EBE5DE] rounded-xl focus:outline-none focus:ring-1 focus:ring-[#C86D51] text-sm"
                                 />
                             </div>
@@ -168,14 +194,14 @@ export default function RecruiterLogin({ onBack, onLoginSuccess }) {
 
                         <div>
                             <label className="block text-xs font-medium text-[#796E65] mb-1.5 uppercase tracking-wider">
-                                Work Email
+                                {isEmployeePortal ? 'Email Address' : 'Work Email'}
                             </label>
                             <input
                                 type="email"
                                 required
                                 value={email}
                                 onChange={(e) => setEmail(e.target.value)}
-                                placeholder="you@company.com"
+                                placeholder={isEmployeePortal ? 'you@example.com' : 'you@company.com'}
                                 className="w-full px-4 py-3 bg-[#FBF9F5] text-[#2C2825] placeholder-[#B5A89E] border border-[#EBE5DE] rounded-xl focus:outline-none focus:ring-1 focus:ring-[#C86D51] text-sm"
                             />
                         </div>
@@ -218,7 +244,9 @@ export default function RecruiterLogin({ onBack, onLoginSuccess }) {
                             className="text-xs text-[#796E65] hover:text-[#2C2825] transition"
                         >
                             {mode === 'login'
-                                ? "Don't have a team account? Register"
+                                ? isEmployeePortal
+                                    ? "Don't have an applicant account? Register"
+                                    : "Don't have a team account? Register"
                                 : 'Already have an account? Sign in'}
                         </button>
                     </div>
