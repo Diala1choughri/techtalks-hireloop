@@ -7,6 +7,8 @@ from backend.app.database import get_db
 from backend.app.models.candidate import Candidate
 from backend.app.schemas.candidate import CandidateLookupRequest
 
+from fastapi import Request
+from backend.app.core.limiter import limiter, PUBLIC_LIMIT
 
 router = APIRouter(
     prefix="/api/candidates",
@@ -15,7 +17,9 @@ router = APIRouter(
 
 
 @router.post("/lookup")
+@limiter.limit(PUBLIC_LIMIT)
 def lookup_candidate(
+    request: Request,
     body: CandidateLookupRequest,
     db: Session = Depends(get_db)
 ):
