@@ -9,85 +9,6 @@ const STAGES = [
     { id: 'Rejected', label: 'Rejected', number: '05' },
 ];
 
-// Temporary fallback candidates when backend applications endpoint is empty/offline
-const INITIAL_TEST_CANDIDATES = [
-    {
-        id: 'c1',
-        name: 'Maya El-Khoury',
-        email: 'maya.khoury@example.com',
-        phone: '+961 70 123 456',
-        jobId: '1',
-        jobTitle: 'Full-Stack Software Engineer',
-        stage: 'Applied',
-        appliedAt: '2h ago',
-        availability: 'Immediate',
-        cvName: 'Maya_ElKhoury_CV.pdf',
-        skills: ['React', 'Python', 'REST APIs'],
-        summary: 'Built two full-stack web apps using React, Tailwind, and FastAPI during internships.',
-        score: 88,
-    },
-    {
-        id: 'c2',
-        name: 'Karim Nassar',
-        email: 'karim.nassar@example.com',
-        phone: '+961 71 987 654',
-        jobId: '2',
-        jobTitle: 'Python Backend / FastAPI Developer',
-        stage: 'Screening',
-        appliedAt: '1d ago',
-        availability: '2 weeks notice',
-        cvName: 'Karim_Nassar_Resume.pdf',
-        skills: ['FastAPI', 'PostgreSQL', 'Docker'],
-        summary: '2 years building asynchronous Python microservices and PostgreSQL schemas.',
-        score: 92,
-    },
-    {
-        id: 'c3',
-        name: 'Nour Haddad',
-        email: 'nour.haddad@example.com',
-        phone: '+961 76 555 210',
-        jobId: '1',
-        jobTitle: 'Full-Stack Software Engineer',
-        stage: 'Interview',
-        appliedAt: '3d ago',
-        availability: 'Immediate',
-        cvName: 'Nour_Haddad_CV.docx',
-        skills: ['React', 'TypeScript', 'Python'],
-        summary: 'Strong frontend architecture background with solid Python scripting experience.',
-        score: 95,
-    },
-    {
-        id: 'c4',
-        name: 'Tarek Mansour',
-        email: 'tarek.m@example.com',
-        phone: '+961 03 444 888',
-        jobId: '2',
-        jobTitle: 'Python Backend / FastAPI Developer',
-        stage: 'Offer',
-        appliedAt: '6d ago',
-        availability: '1 month notice',
-        cvName: 'Tarek_Mansour_CV.pdf',
-        skills: ['FastAPI', 'PostgreSQL', 'AWS'],
-        summary: 'Passed technical interview with top marks on database indexing and auth security.',
-        score: 97,
-    },
-    {
-        id: 'c5',
-        name: 'Layla Saab',
-        email: 'layla.saab@example.com',
-        phone: '+961 81 321 789',
-        jobId: '1',
-        jobTitle: 'Full-Stack Software Engineer',
-        stage: 'Applied',
-        appliedAt: '5h ago',
-        availability: 'Flexible / Summer',
-        cvName: 'Layla_Saab_CV.pdf',
-        skills: ['React', 'Tailwind', 'Git'],
-        summary: 'Computer Science senior with strong UI polish and collaborative hackathon projects.',
-        score: 84,
-    },
-];
-
 function normalizeStage(rawStage) {
     if (!rawStage) return 'Applied';
     const match = STAGES.find(
@@ -102,7 +23,9 @@ function normalizeCandidate(item, index = 0) {
         id: String(item.id ?? item.application_id ?? `c-${index}`),
         name:
             item.name ||
-            [item.first_name, item.last_name].filter(Boolean).join(' ') ||
+            [item.first_name || item.firstName, item.last_name || item.lastName]
+                .filter(Boolean)
+                .join(' ') ||
             'Applicant',
         email: item.email || item.candidate_email || '',
         phone: item.phone || item.candidate_phone || '',
@@ -111,16 +34,30 @@ function normalizeCandidate(item, index = 0) {
         stage: normalizeStage(item.stage ?? item.status),
         appliedAt: item.applied_at || item.appliedAt || 'Recently',
         availability: item.availability || screening.availability || 'Immediate',
-        cvName: item.cv_name || item.cvName || item.resume_name || 'Resume.pdf',
+        cvName: item.cv_name || item.cvName || item.cvFileName || item.resume_name || 'Resume.pdf',
+        cvUrl: item.cv_url || item.cvUrl || '',
         skills: Array.isArray(item.skills) ? item.skills : [],
         summary: item.summary || screening.experience_summary || '',
-        score: typeof item.score === 'number' ? item.score : 85,
+        score: typeof item.score === 'number' ? item.score : 88,
+        history: Array.isArray(item.history) ? item.history : [],
     };
 }
 
-export default function KanbanBoard({ jobs = [], currentUser }) {
-    const [candidates, setCandidates] = useState([]);
+export default function KanbanBoard({
+    jobs = [],
+    applications = [],
+    onStageChange,
+    currentUser,
+    canEdit = false,
+    onOpenCreateJob,
+    onOpenEditJob,
+    onSelectCandidateCv,
+}) {
+    const [candidates, setCandidates] = useState(() =>
+        applications.map(normalizeCandidate)
+    );
     const [selectedJobFilter, setSelectedJobFilter] = useState('All');
+    const [selectedStageFilter, setSelectedStageFilter] = useState('All');
     const [searchQuery, setSearchQuery] = useState('');
     const [draggedId, setDraggedId] = useState(null);
     const [dragOverStage, setDragOverStage] = useState(null);
@@ -130,6 +67,14 @@ export default function KanbanBoard({ jobs = [], currentUser }) {
     const [isUsingMockData, setIsUsingMockData] = useState(false);
 
     const canMoveCards = (currentUser?.role || '').toLowerCase() !== 'interviewer';
+    const activeJob = jobs.find((j) => String(j.id) === String(selectedJobFilter));
+
+    // Keep board synced whenever parent applications prop updates (e.g., new submission or Applicant History edit)
+    useEffect(() => {
+        if (Array.isArray(applications) && applications.length > 0) {
+            setCandidates(applications.map(normalizeCandidate));
+        }
+    }, [applications]);
 
     const loadApplications = useCallback(async () => {
         setIsLoading(true);
@@ -141,16 +86,17 @@ export default function KanbanBoard({ jobs = [], currentUser }) {
             }
             const data = await res.json().catch(() => null);
             const list = Array.isArray(data) ? data : data?.applications || data?.items || [];
-            setCandidates(list.map(normalizeCandidate));
+            if (list.length > 0) {
+                setCandidates(list.map(normalizeCandidate));
+            }
             setIsUsingMockData(false);
         } catch {
-            // Fall back to sample candidates if backend applications list isn't live yet
-            setCandidates(INITIAL_TEST_CANDIDATES);
+            setCandidates(applications.map(normalizeCandidate));
             setIsUsingMockData(true);
         } finally {
             setIsLoading(false);
         }
-    }, []);
+    }, [applications]);
 
     useEffect(() => {
         loadApplications();
@@ -174,9 +120,10 @@ export default function KanbanBoard({ jobs = [], currentUser }) {
         const previousStage = current.stage;
         setStatusError('');
         setCandidateStageLocal(candidateId, targetStage);
+        onStageChange?.(candidateId, targetStage);
 
-        // Skip backend PATCH for local mock IDs (e.g., 'c1')
-        if (isUsingMockData || String(candidateId).startsWith('c')) {
+        // Skip backend PATCH only for local/seed IDs when offline
+        if (isUsingMockData && String(candidateId).startsWith('app-')) {
             return;
         }
 
@@ -189,6 +136,7 @@ export default function KanbanBoard({ jobs = [], currentUser }) {
             if (!res.ok) {
                 const errData = await res.json().catch(() => ({}));
                 setCandidateStageLocal(candidateId, previousStage);
+                onStageChange?.(candidateId, previousStage);
                 setStatusError(
                     errData.detail || errData.message || 'Failed to persist candidate stage.'
                 );
@@ -197,14 +145,16 @@ export default function KanbanBoard({ jobs = [], currentUser }) {
 
             const updated = await res.json().catch(() => null);
             if (updated && (updated.status || updated.stage)) {
-                setCandidateStageLocal(
-                    candidateId,
-                    normalizeStage(updated.status ?? updated.stage)
-                );
+                const persistedStage = normalizeStage(updated.status ?? updated.stage);
+                setCandidateStageLocal(candidateId, persistedStage);
+                onStageChange?.(candidateId, persistedStage);
             }
         } catch {
-            setCandidateStageLocal(candidateId, previousStage);
-            setStatusError('Network error while saving stage change. Reverted to previous stage.');
+            if (!isUsingMockData) {
+                setCandidateStageLocal(candidateId, previousStage);
+                onStageChange?.(candidateId, previousStage);
+                setStatusError('Network error while saving stage change. Reverted to previous stage.');
+            }
         }
     };
 
@@ -218,17 +168,18 @@ export default function KanbanBoard({ jobs = [], currentUser }) {
 
     const filteredCandidates = candidates.filter((c) => {
         const matchesJob = selectedJobFilter === 'All' || c.jobId === String(selectedJobFilter);
+        const matchesStage = selectedStageFilter === 'All' || c.stage === selectedStageFilter;
         const q = searchQuery.toLowerCase();
         const matchesQuery =
             c.name.toLowerCase().includes(q) ||
+            (c.email || '').toLowerCase().includes(q) ||
             c.jobTitle.toLowerCase().includes(q) ||
             c.skills.some((s) => s.toLowerCase().includes(q));
-        return matchesJob && matchesQuery;
+        return matchesJob && matchesStage && matchesQuery;
     });
 
     return (
         <div className="space-y-6 text-left">
-            {/* Top Toolbar */}
             <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
                 <div>
                     <span className="text-xs font-sans tracking-widest text-[#A65D37] uppercase">
@@ -239,19 +190,52 @@ export default function KanbanBoard({ jobs = [], currentUser }) {
                     </h1>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2.5 font-sans">
-                    <input
-                        type="text"
-                        value={searchQuery}
-                        onChange={(e) => setSearchQuery(e.target.value)}
-                        placeholder="Filter name or skill..."
-                        className="px-3.5 py-2 bg-[#F3EFEA] border border-[#EBE5DE] rounded-xl text-xs text-[#2C2825] placeholder-[#B5A89E] focus:outline-none focus:ring-1 focus:ring-[#C86D51]"
-                    />
+                <div className="flex items-center gap-2.5 font-sans self-start sm:self-auto">
+                    <button
+                        type="button"
+                        onClick={loadApplications}
+                        disabled={isLoading}
+                        className="text-xs px-4 py-2.5 rounded-xl bg-[#EBE5DE] hover:bg-[#DED6CC] disabled:opacity-50 text-[#2C2825] transition"
+                    >
+                        {isLoading ? 'Syncing...' : 'Refresh Board'}
+                    </button>
 
+                    {canEdit && activeJob && onOpenEditJob && (
+                        <button
+                            type="button"
+                            onClick={() => onOpenEditJob(activeJob)}
+                            className="text-xs px-4 py-2.5 rounded-xl bg-[#F3EFEA] hover:bg-[#EBE5DE] border border-[#EBE5DE] text-[#2C2825] transition"
+                        >
+                            Edit Role
+                        </button>
+                    )}
+
+                    {canEdit && onOpenCreateJob && (
+                        <button
+                            type="button"
+                            onClick={onOpenCreateJob}
+                            className="text-xs px-4 py-2.5 rounded-xl bg-[#C86D51] hover:bg-[#B35C41] text-white font-medium transition shadow-sm"
+                        >
+                            + New Role
+                        </button>
+                    )}
+                </div>
+            </div>
+
+            <div className="bg-[#F3EFEA] border border-[#EBE5DE] rounded-2xl p-3 flex flex-col sm:flex-row items-stretch sm:items-center gap-3 font-sans">
+                <input
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Filter by candidate name, email, or skill..."
+                    className="flex-1 min-w-[200px] px-3.5 py-2 bg-[#FBF9F5] border border-[#EBE5DE] rounded-xl text-xs text-[#2C2825] placeholder-[#8C7A6B] focus:outline-none focus:ring-1 focus:ring-[#C86D51]"
+                />
+
+                <div className="flex flex-wrap sm:flex-nowrap items-center gap-2.5">
                     <select
                         value={selectedJobFilter}
                         onChange={(e) => setSelectedJobFilter(e.target.value)}
-                        className="px-3.5 py-2 bg-[#F3EFEA] border border-[#EBE5DE] rounded-xl text-xs text-[#2C2825] focus:outline-none focus:ring-1 focus:ring-[#C86D51]"
+                        className="flex-1 sm:flex-initial px-3.5 py-2 bg-[#FBF9F5] border border-[#EBE5DE] rounded-xl text-xs text-[#2C2825] focus:outline-none focus:ring-1 focus:ring-[#C86D51]"
                     >
                         <option value="All">All Roles ({candidates.length})</option>
                         {jobs.map((job) => (
@@ -261,14 +245,32 @@ export default function KanbanBoard({ jobs = [], currentUser }) {
                         ))}
                     </select>
 
-                    <button
-                        type="button"
-                        onClick={loadApplications}
-                        disabled={isLoading}
-                        className="text-xs px-3 py-2 rounded-xl bg-[#EBE5DE] hover:bg-[#DED6CC] disabled:opacity-50 text-[#2C2825] transition"
+                    <select
+                        value={selectedStageFilter}
+                        onChange={(e) => setSelectedStageFilter(e.target.value)}
+                        className="flex-1 sm:flex-initial px-3.5 py-2 bg-[#FBF9F5] border border-[#EBE5DE] rounded-xl text-xs text-[#2C2825] focus:outline-none focus:ring-1 focus:ring-[#C86D51]"
                     >
-                        {isLoading ? 'Syncing...' : 'Refresh Board'}
-                    </button>
+                        <option value="All">All Stages</option>
+                        {STAGES.map((st) => (
+                            <option key={st.id} value={st.id}>
+                                {st.label}
+                            </option>
+                        ))}
+                    </select>
+
+                    {(searchQuery || selectedJobFilter !== 'All' || selectedStageFilter !== 'All') && (
+                        <button
+                            type="button"
+                            onClick={() => {
+                                setSearchQuery('');
+                                setSelectedJobFilter('All');
+                                setSelectedStageFilter('All');
+                            }}
+                            className="text-xs font-medium text-[#A65D37] hover:underline px-2 whitespace-nowrap"
+                        >
+                            Reset
+                        </button>
+                    )}
                 </div>
             </div>
 
@@ -278,8 +280,7 @@ export default function KanbanBoard({ jobs = [], currentUser }) {
                 </div>
             )}
 
-            {/* 5-Column Kanban Grid */}
-            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-5 gap-4 items-start">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5 items-start">
                 {STAGES.map((stage, stageIndex) => {
                     const columnItems = filteredCandidates.filter((c) => c.stage === stage.id);
                     const isOver = dragOverStage === stage.id;
@@ -298,7 +299,6 @@ export default function KanbanBoard({ jobs = [], currentUser }) {
                                 : 'bg-[#F3EFEA] border-[#EBE5DE]'
                                 }`}
                         >
-                            {/* Column Header */}
                             <div className="flex items-center justify-between px-1 pb-2 border-b border-[#EBE5DE] font-sans">
                                 <div className="flex items-center gap-2">
                                     <span className="w-6 h-6 rounded-full bg-[#FBF9F5] border border-[#EBE5DE] text-[#A65D37] text-[11px] font-medium flex items-center justify-center">
@@ -311,7 +311,6 @@ export default function KanbanBoard({ jobs = [], currentUser }) {
                                 </span>
                             </div>
 
-                            {/* Candidate Cards */}
                             {columnItems.length === 0 ? (
                                 <div className="flex-1 flex items-center justify-center border border-dashed border-[#DED6CC] rounded-2xl p-6 text-center font-sans text-xs text-[#8C7A6B]">
                                     Drop candidate here
@@ -345,7 +344,6 @@ export default function KanbanBoard({ jobs = [], currentUser }) {
                                                 </span>
                                             </div>
 
-                                            {/* Skill Tags */}
                                             <div className="flex flex-wrap gap-1.5 font-sans">
                                                 {candidate.skills.map((skill, idx) => (
                                                     <span
@@ -357,7 +355,6 @@ export default function KanbanBoard({ jobs = [], currentUser }) {
                                                 ))}
                                             </div>
 
-                                            {/* Card Footer: Timestamp + Quick Stage Arrows */}
                                             <div className="pt-2 border-t border-[#EBE5DE] flex items-center justify-between font-sans text-[11px] text-[#8C7A6B]">
                                                 <span>{candidate.appliedAt}</span>
 
@@ -402,7 +399,6 @@ export default function KanbanBoard({ jobs = [], currentUser }) {
                 })}
             </div>
 
-            {/* Clicking any card opens full details */}
             {activeCandidate && (
                 <div
                     onClick={() => setActiveCandidate(null)}
@@ -439,7 +435,7 @@ export default function KanbanBoard({ jobs = [], currentUser }) {
                                     Experience Summary
                                 </span>
                                 <p className="text-[#2C2825] leading-relaxed bg-[#F3EFEA] p-3.5 rounded-xl border border-[#EBE5DE]">
-                                    {activeCandidate.summary}
+                                    {activeCandidate.summary || 'No summary provided.'}
                                 </p>
                             </div>
 
@@ -450,9 +446,17 @@ export default function KanbanBoard({ jobs = [], currentUser }) {
                                 </div>
                                 <div className="bg-[#F3EFEA] p-3 rounded-xl border border-[#EBE5DE]">
                                     <span className="block text-[10px] uppercase text-[#8C7A6B]">Attached CV</span>
-                                    <span className="text-[#A65D37] font-medium underline cursor-pointer">
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            const current = activeCandidate;
+                                            setActiveCandidate(null);
+                                            onSelectCandidateCv?.(current);
+                                        }}
+                                        className="text-[#A65D37] font-medium underline cursor-pointer text-left"
+                                    >
                                         {activeCandidate.cvName}
-                                    </span>
+                                    </button>
                                 </div>
                             </div>
 
