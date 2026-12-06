@@ -1,3 +1,4 @@
+
 from pathlib import Path
 from datetime import datetime, timezone
 from uuid import uuid4
@@ -257,3 +258,15 @@ async def create_application(
         "application_id": application.application_id,
         "current_stage": first_stage.stage_name
     }
+
+@router.get("/")
+def get_applications():
+    """
+    Stub for viewing job applications.
+    TODO(SCRUM-20): Fetch applications from the database.
+    """
+    return {
+        "message": "View applications stub. Not implemented yet.",
+        "applications": []
+    }, 501
+

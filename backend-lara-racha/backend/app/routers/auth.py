@@ -3,7 +3,7 @@ from sqlalchemy.orm import Session
 from backend.app.tokens import create_tokens
 from backend.app.database import get_db
 from backend.app.models.user import User
-from backend.app.schemas.auth import LoginRequest
+from backend.app.schemas.auth import LoginRequest, SignupRequest
 from backend.app.security import verify_password
 from fastapi import Request
 from backend.app.core.limiter import limiter, LOGIN_LIMIT
@@ -39,3 +39,17 @@ def login(request: Request, body: LoginRequest, db: Session = Depends(get_db)):
     }
 
     return {**create_tokens(user.user_id), "user": user_data}
+
+    
+@router.post("/signup")
+def signup(body: SignupRequest):
+    """
+    Stub for user registration.
+    TODO(SCRUM-19): Save the new user to the database and hash the password.
+    """
+    # For now, we just return a placeholder message and a 501 (Not Implemented) status
+    return {
+        "message": "Signup endpoint is a stub. Not implemented yet.",
+        "email": body.email,
+        "name": body.name
+    }, 501
