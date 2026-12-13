@@ -1,4 +1,5 @@
 
+
 from sqlalchemy import (
     Column,
     Integer,
@@ -12,6 +13,7 @@ from sqlalchemy import (
     CheckConstraint,
     func
 )
+
 
 from backend.app.database import Base
 
@@ -76,6 +78,8 @@ class Application(Base):
         autoincrement=True
     )
 
+
+
     company_id = Column(Integer, nullable=False)
     candidate_id = Column(Integer, nullable=False)
     job_id = Column(Integer, nullable=False)
@@ -107,3 +111,15 @@ class Application(Base):
     )
 
     decided_at = Column(DateTime(timezone=True), nullable=True)
+
+
+class ApplicationStageHistory(Base):
+    __tablename__ = "application_stage_history"
+
+    history_id = Column(Integer, primary_key=True, autoincrement=True)
+    application_id = Column(Integer, nullable=False)
+    job_id = Column(Integer, nullable=False)
+    from_stage_id = Column(Integer, nullable=True)
+    to_stage_id = Column(Integer, nullable=False)
+    moved_by = Column(Integer, nullable=True)
+    moved_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())

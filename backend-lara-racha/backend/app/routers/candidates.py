@@ -1,10 +1,11 @@
-
-from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy.orm import Session
+from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import text
+from sqlalchemy.orm import Session
 
+from backend.app.core.limiter import PUBLIC_LIMIT, limiter
 from backend.app.database import get_db
 from backend.app.models.candidate import Candidate
+from backend.app.routers.applications import applications_payload
 from backend.app.schemas.candidate import CandidateLookupRequest
 
 from fastapi import Request
@@ -14,6 +15,9 @@ router = APIRouter(
     prefix="/api/candidates",
     tags=["Candidates"]
 )
+
+# Fields a candidate may see about their own applications (no CV link, no history authors)
+PUBLIC_STATUS_FIELDS = ("id", "job_id", "job_title", "company", "stage", "applied_at", "updated_at")
 
 
 @router.post("/lookup")
@@ -41,7 +45,14 @@ def lookup_candidate(
         Candidate.email == body.email.strip()
     ).first()
 
-    # 3. Return the result
+    # 3. Return the result, plus the candidate's application statuses at this company
+    applications = []
+    if existing_candidate is not None:
+        rows = applications_payload(db, "a.candidate_id = :candidate_id",
+                                    {"candidate_id": existing_candidate.candidate_id})
+        applications = [{k: row[k] for k in PUBLIC_STATUS_FIELDS} for row in rows]
+
     return {
-        "exists": existing_candidate is not None
+        "exists": existing_candidate is not None,
+        "applications": applications,
     }

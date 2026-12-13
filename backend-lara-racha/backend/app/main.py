@@ -10,6 +10,7 @@ from backend.app.core.cors import setup_cors
 from backend.app.core.errors import register_error_handlers
 from backend.app.core.headers import add_security_headers
 from backend.app.core.limiter import limiter
+from backend.app.routers.applications import router as applications_router
 from backend.app.routers.auth import router as auth_router
 
 
@@ -39,6 +40,7 @@ app.include_router(session_router)
 app.include_router(candidates_router)
 app.include_router(jobs_router)
 app.include_router(applications_router)
+
 app.include_router(job_applications_router)
 app.include_router(application_router)
 
