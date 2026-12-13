@@ -1,9 +1,10 @@
 from fastapi import APIRouter, Depends, HTTPException, Response
+from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from backend.app.database import get_db
-from backend.app.dependencies import require_recruiter
+from backend.app.dependencies import get_current_user, require_recruiter
 from backend.app.models.job import Job, JobStage
 from backend.app.models.user import User
 from backend.app.schemas.job import JobIn
@@ -31,6 +32,33 @@ def get_company_job(db: Session, job_id: int, user: User) -> Job:
         # 404 and not 403, so people can't discover ids of other companies' jobs
         raise HTTPException(status_code=404, detail="Job not found")
     return job
+
+
+@router.get("/public")
+def list_open_jobs(db: Session = Depends(get_db)):
+    """Public job board: open roles of every company, no login needed."""
+    rows = db.execute(text(
+        """
+        SELECT j.job_id, j.company_id, c.name AS company_name, j.title, j.description,
+               j.requirements, j.experience_level, j.location, j.employment_type, j.status
+        FROM jobs j
+        JOIN companies c ON c.company_id = j.company_id
+        WHERE j.status = 'open'
+        ORDER BY j.created_at DESC, j.job_id DESC
+        """
+    )).mappings().all()
+    return {"jobs": [{**row, "status": row["status"].capitalize()} for row in rows]}
+
+
+@router.get("")
+def list_company_jobs(user: User = Depends(get_current_user),
+                      db: Session = Depends(get_db)):
+    """All jobs (draft, open, closed) of the logged-in user's company."""
+    jobs = (db.query(Job)
+            .filter(Job.company_id == user.company_id)
+            .order_by(Job.created_at.desc(), Job.job_id.desc())
+            .all())
+    return {"jobs": [job_to_dict(job) for job in jobs]}
 
 
 @router.post("", status_code=201)

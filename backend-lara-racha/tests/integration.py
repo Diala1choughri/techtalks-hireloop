@@ -132,7 +132,7 @@ def test_end_to_end_recruitment_pipeline_flow(db_session):
         json={"job_id": job_id, "email": candidate_email},
     )
     assert lookup_before.status_code == 200
-    assert lookup_before.json() == {"exists": False}
+    assert lookup_before.json() == {"exists": False, "applications": []}
 
     # Step 3: Candidate applies (stored in candidates + applications at 'Applied' stage)
     candidate = Candidate(
@@ -175,7 +175,8 @@ def test_end_to_end_recruitment_pipeline_flow(db_session):
         json={"job_id": job_id, "email": candidate_email},
     )
     assert lookup_after.status_code == 200
-    assert lookup_after.json() == {"exists": True}
+    assert lookup_after.json()["exists"] is True
+    assert [a["job_id"] for a in lookup_after.json()["applications"]] == [job_id]
 
     # Step 4: Stage transitions (Applied -> Screening -> Interview) with audit history
     transitions = [

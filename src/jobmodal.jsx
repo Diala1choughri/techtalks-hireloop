@@ -14,6 +14,7 @@ export default function JobModal({
     const [location, setLocation] = useState("");
     const [description, setDescription] = useState("");
     const [saving, setSaving] = useState(false);
+    const [error, setError] = useState("");
 
     useEffect(() => {
         if (initialJob) {
@@ -27,6 +28,7 @@ export default function JobModal({
             setLocation("");
             setDescription("");
         }
+        setError("");
     }, [initialJob, isOpen]);
 
     if (!isOpen) return null;
@@ -36,6 +38,7 @@ export default function JobModal({
         if (!title.trim()) return;
 
         setSaving(true);
+        setError("");
         try {
             await onSaveJob({
                 ...(initialJob || {}),
@@ -46,6 +49,8 @@ export default function JobModal({
                 status: initialJob?.status || "Open",
             });
             onClose();
+        } catch (err) {
+            setError(err?.message || "Could not save the role.");
         } finally {
             setSaving(false);
         }
@@ -122,6 +127,10 @@ export default function JobModal({
                             className="w-full rounded-xl border border-[#EBE5DE] bg-[#F3EFEA] px-3.5 py-2 text-sm focus:border-[#C86D51] focus:outline-none"
                         />
                     </div>
+
+                    {error && (
+                        <p className="rounded-xl bg-[#F5E4DE] px-3 py-2 text-xs text-[#A65D37]">{error}</p>
+                    )}
 
                     <div className="flex items-center justify-between pt-2">
                         {isEditMode && initialJob.status !== "Closed" ? (

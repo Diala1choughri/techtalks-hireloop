@@ -43,8 +43,24 @@ role changes and deleted users apply immediately. A token of the wrong type is r
 | POST | /api/auth/refresh | Valid refresh token | New tokens |
 | POST | /api/auth/logout | Public | Client discards tokens (no server-side revocation) |
 | GET | /api/auth/hr-only | HR | Sample endpoint protected by role. Replace with real endpoints later |
+| GET | /api/jobs/public | Public | Open jobs of every company (job board) |
+| GET | /api/jobs | Logged-in user | All jobs of the user's company |
+| POST / PUT / DELETE | /api/jobs, /api/jobs/{id} | HR, manager | Create, edit, delete a job |
+| POST | /api/applications | Public | Apply: multipart form `job_id, name, email, phone, consent_given, cv_file` (PDF/DOCX, max 5 MB) |
+| POST | /api/candidates/lookup | Public | `{exists, applications}`: the candidate's applications and Kanban stage at that job's company |
+| GET | /api/applications?job_id= | Logged-in user | Company pipeline: candidate, Kanban `stage`, real `stage_name`, history, `cv_url` |
+| PATCH | /api/applications/{id}/status | HR, manager | `{"status": "Applied" / "Screening" / "Interview" / "Offer" / "Rejected"}` |
+| GET | /api/applications/{id}/cv | Logged-in user (same company) | Downloads the CV from private storage |
 
 401 = missing, invalid or expired token. 403 = logged in but role not allowed.
+
+The Kanban has 5 fixed columns, but each job has its own stages (seed.sql uses
+"Phone screen", "Technical interview"...). Stages are mapped to columns by name
+(`screen` → Screening, `interview` → Interview, `offer` → Offer); moving a card to a
+column puts it in that job's first stage of the column. "Rejected" closes the
+application (`final_decision = rejected`); moving it back to a column re-opens it.
+
+CVs are stored in `backend-lara-racha/private_uploads/` (git-ignored, never served statically).
 
 ## Protecting an endpoint by role
 
@@ -69,6 +85,22 @@ password in SQL makes login fail (`UnknownHashError`). `seed_dev.py` hashes them
 
 DEV ONLY (fake data). It is safe to run repeatedly: existing users get their
 password and role reset. Add a user by adding a line to `USERS` and running it again.
+
+It also prepares the `seed.sql` demo data: the demo staff (for example
+`nadine.khoury@cedartech.example`, HR at Cedar Tech) get the password `Test1234!`,
+and a placeholder PDF is created for every seeded application's CV.
+
+## Demo day: fresh database
+
+From the repo root (this deletes all data in the local database):
+
+    docker exec hireloop_db psql -U hireloop_user -d hireloop -c "DROP SCHEMA public CASCADE; CREATE SCHEMA public;"
+    Get-Content .\schema.sql -Raw | docker exec -i hireloop_db psql -v ON_ERROR_STOP=1 -U hireloop_user -d hireloop
+    Get-Content .\seed.sql -Raw | docker exec -i hireloop_db psql -v ON_ERROR_STOP=1 -U hireloop_user -d hireloop
+    cd backend-lara-racha; python seed_dev.py
+
+Then start the backend from `backend-lara-racha` (`python -m uvicorn backend.app.main:app --port 5000`)
+and the frontend from the repo root (`npm run dev`), and log in as `nadine.khoury@cedartech.example`.
 
 ## Security (RBAC, validation, CORS, rate limits)
 
