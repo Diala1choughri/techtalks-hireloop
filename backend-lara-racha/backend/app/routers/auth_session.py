@@ -6,6 +6,8 @@ from backend.app.database import get_db
 from backend.app.dependencies import get_current_user
 from backend.app.models.user import User
 from backend.app.tokens import create_tokens, decode_token
+from fastapi import Request
+from backend.app.core.limiter import limiter, REFRESH_LIMIT
 
 from backend.app.dependencies import get_current_user, require_roles, ROLE_HR
 
@@ -32,7 +34,8 @@ def me(user: User = Depends(get_current_user)):
 
 
 @router.post("/refresh")
-def refresh(body: RefreshBody, db: Session = Depends(get_db)):
+@limiter.limit(REFRESH_LIMIT)
+def refresh(request: Request, body: RefreshBody, db: Session = Depends(get_db)):
     try:
         payload = decode_token(body.refresh_token, "refresh")
     except ValueError:

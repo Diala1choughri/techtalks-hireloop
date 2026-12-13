@@ -36,3 +36,4 @@ schema-original-backup.sql
 .env
 __pycache__/
 .pytest_cache/
+
