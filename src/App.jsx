@@ -5,13 +5,8 @@ import CandidateDashboard from './CandidateDashboard';
 import { getAccessToken, getRefreshToken, getMe, logout } from './auth';
 import { COUNTRY_CODES } from './countrycodes';
 
-const API_BASE = import.meta.env.VITE_API_URL || '/api';
+const API_BASE = (import.meta.env.VITE_API_URL || 'http://localhost:5000/api').replace(/\/+$/, '');
 
-const ALLOWED_CV_TYPES = [
-  'application/pdf',
-  'application/msword',
-  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-];
 const MAX_CV_SIZE_BYTES = 5 * 1024 * 1024; // 5 MB
 
 const STATUS_BADGES = {
@@ -22,79 +17,7 @@ const STATUS_BADGES = {
   Rejected: 'bg-[#F5E4DE] text-[#A65D37]',
 };
 
-const STAFF_ROLES = new Set(['admin', 'recruiter', 'hr', 'interviewer']);
-
-const INITIAL_APPLICATIONS = [
-  {
-    id: 'app-101',
-    jobId: '1',
-    job_id: '1',
-    jobTitle: 'Full-Stack Software Engineer',
-    firstName: 'Maya',
-    lastName: 'Haddad',
-    email: 'maya.haddad@example.com',
-    phone: '+961 70 112 233',
-    stage: 'Screening',
-    appliedAt: '2026-12-01',
-    updatedAt: '2026-12-03',
-    cvName: 'Maya_Haddad_CV.pdf',
-    screening_answers: {
-      experience_summary: 'Built React + FastAPI apps and REST services.',
-      availability: 'Immediate',
-      portfolio_url: 'https://github.com/mayahaddad',
-    },
-    history: [
-      { stage: 'Applied', at: '2026-12-01', note: 'Submitted application via public portal' },
-      { stage: 'Screening', at: '2026-12-03', note: 'Moved to Screening for technical review' },
-    ],
-  },
-  {
-    id: 'app-102',
-    jobId: '1',
-    job_id: '1',
-    jobTitle: 'Full-Stack Software Engineer',
-    firstName: 'Karim',
-    lastName: 'Mansour',
-    email: 'karim.mansour@example.com',
-    phone: '+961 71 445 566',
-    stage: 'Applied',
-    appliedAt: '2026-12-04',
-    updatedAt: '2026-12-04',
-    cvName: 'Karim_Mansour_Resume.pdf',
-    screening_answers: {
-      experience_summary: 'Full-stack student projects with React, Node, and SQL.',
-      availability: '2 weeks notice',
-      portfolio_url: '',
-    },
-    history: [
-      { stage: 'Applied', at: '2026-12-04', note: 'Submitted application via public portal' },
-    ],
-  },
-  {
-    id: 'app-103',
-    jobId: '2',
-    job_id: '2',
-    jobTitle: 'Python Backend / FastAPI Developer',
-    firstName: 'Nour',
-    lastName: 'Khoury',
-    email: 'nour.khoury@example.com',
-    phone: '+961 03 789 012',
-    stage: 'Interview',
-    appliedAt: '2026-11-29',
-    updatedAt: '2026-12-04',
-    cvName: 'Nour_Khoury_CV.docx',
-    screening_answers: {
-      experience_summary: 'Python backend APIs, PostgreSQL schemas, and auth flows.',
-      availability: 'Immediate',
-      portfolio_url: 'https://github.com/nourkhoury',
-    },
-    history: [
-      { stage: 'Applied', at: '2026-11-29', note: 'Submitted application via public portal' },
-      { stage: 'Screening', at: '2026-12-01', note: 'Passed initial CV review' },
-      { stage: 'Interview', at: '2026-12-04', note: 'Scheduled technical interview' },
-    ],
-  },
-];
+const STAFF_ROLES = new Set(['admin', 'recruiter', 'hr', 'manager', 'interviewer']);
 
 function isStaffRole(user) {
   const role = String(user?.role || '').trim().toLowerCase();
@@ -140,7 +63,7 @@ export default function App() {
     last_name: '',
     countryCode: '+961',
     phone: '',
-    job_id: '1',
+    job_id: '',
     consent_given: false,
     screening_answers: {
       experience_summary: '',
@@ -165,41 +88,42 @@ export default function App() {
   }, [toast]);
 
   // Job management
-  const [jobs, setJobs] = useState([
-    {
-      id: '1',
-      company: 'Cedar Tech',
-      title: 'Full-Stack Software Engineer',
-      department: 'Engineering',
-      description: 'Build end-to-end features across React and FastAPI.',
-      status: 'Open',
-      skills: [{ name: 'React', weight: 50 }, { name: 'Python', weight: 50 }],
-      archived: false,
-    },
-    {
-      id: '2',
-      company: 'Byblos Cloud',
-      title: 'Python Backend / FastAPI Developer',
-      department: 'Platform',
-      description: 'Design REST APIs, database schemas, and auth flows.',
-      status: 'Open',
-      skills: [{ name: 'FastAPI', weight: 60 }, { name: 'PostgreSQL', weight: 40 }],
-      archived: false,
-    },
-    {
-      id: '3',
-      company: 'Studio Noor',
-      title: 'React / Tailwind Frontend Engineer',
-      department: 'Design & UI',
-      description: 'Craft clean, responsive interfaces.',
-      status: 'Draft',
-      skills: [{ name: 'React', weight: 60 }, { name: 'Tailwind', weight: 40 }],
-      archived: false,
-    },
-  ]);
+  // Public job board: open roles of every company (GET /api/jobs/public)
+  const [jobs, setJobs] = useState([]);
+  const [jobsLoading, setJobsLoading] = useState(true);
+  const [jobsError, setJobsError] = useState('');
+  // Recruiter workspace: the logged-in user's company jobs (loaded by JobsManagement)
+  const [staffJobs, setStaffJobs] = useState([]);
+
+  const loadPublicJobs = async () => {
+    setJobsLoading(true);
+    setJobsError('');
+    try {
+      const res = await fetch(`${API_BASE}/jobs/public`);
+      if (!res.ok) throw new Error();
+      const data = await res.json();
+      setJobs(
+        (data.jobs || []).map((job) => ({
+          id: String(job.job_id),
+          company: job.company_name,
+          title: job.title,
+          department: job.employment_type || '',
+          location: job.location || '',
+          description: job.description || '',
+          status: job.status,
+          skills: [],
+          archived: false,
+        }))
+      );
+    } catch {
+      setJobsError('Could not load open roles. Please check that the server is running and refresh.');
+    } finally {
+      setJobsLoading(false);
+    }
+  };
 
   // Lifted applications state shared between public portal, Applicant History, and Kanban Board
-  const [applications, setApplications] = useState(INITIAL_APPLICATIONS);
+  const [applications, setApplications] = useState([]);
 
   const [roleSearch, setRoleSearch] = useState('');
   const openJobs = jobs.filter((job) => job.status === 'Open' && !job.archived);
@@ -242,6 +166,11 @@ export default function App() {
 
     verifySession();
   }, []);
+
+  useEffect(() => {
+    if (page === 'public') loadPublicJobs();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [page]);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -393,7 +322,9 @@ export default function App() {
       }
 
       if (res.status === 404) {
-        setStep('application');
+        const msg = 'This role is no longer available. Please pick another open role.';
+        setLookupError(msg);
+        triggerToast('error', msg);
         return;
       }
 
@@ -402,16 +333,9 @@ export default function App() {
       setLookupError(msg);
       triggerToast('error', msg);
     } catch {
-      const localMatches = applications.filter(
-        (app) => app.email.toLowerCase() === trimmedEmail.toLowerCase()
-      );
-      if (localMatches.length > 0) {
-        setCandidateExists(true);
-        setCandidateApplications(localMatches);
-        setStep('status');
-      } else {
-        setStep('application');
-      }
+      const msg = 'Unable to reach the server. Please try again.';
+      setLookupError(msg);
+      triggerToast('error', msg);
     } finally {
       setLookupLoading(false);
     }
@@ -427,12 +351,12 @@ export default function App() {
 
     const lowerName = file.name.toLowerCase();
     const validExt =
-      lowerName.endsWith('.pdf') || lowerName.endsWith('.doc') || lowerName.endsWith('.docx');
+      lowerName.endsWith('.pdf') || lowerName.endsWith('.docx');
 
-    if (!ALLOWED_CV_TYPES.includes(file.type) && !validExt) {
+    if (!validExt) {
       setCvFile(null);
       e.target.value = '';
-      setCvError('Please upload a PDF, DOC, or DOCX file.');
+      setCvError('Please upload a PDF or DOCX file.');
       return;
     }
 
@@ -444,35 +368,6 @@ export default function App() {
     }
 
     setCvFile(file);
-  };
-
-  const appendLocalApplication = (formattedPhone, serverId = null) => {
-    const today = new Date().toISOString().slice(0, 10);
-    const matchedJob = jobs.find((j) => String(j.id) === String(formData.job_id));
-    const newApplication = {
-      id: serverId ? String(serverId) : `app-${Date.now()}`,
-      jobId: String(formData.job_id),
-      job_id: String(formData.job_id),
-      jobTitle: matchedJob?.title || 'Open Position',
-      firstName: formData.first_name.trim(),
-      lastName: formData.last_name.trim(),
-      email: email.trim(),
-      phone: formattedPhone,
-      stage: 'Applied',
-      appliedAt: today,
-      updatedAt: today,
-      cvName: cvFile?.name || 'Resume.pdf',
-      screening_answers: { ...formData.screening_answers },
-      history: [
-        {
-          stage: 'Applied',
-          at: today,
-          note: `Submitted application${cvFile?.name ? ` (${cvFile.name})` : ''}`,
-        },
-      ],
-    };
-
-    setApplications((prev) => [newApplication, ...prev]);
   };
 
   const handleFinalSubmit = async (e) => {
@@ -487,7 +382,7 @@ export default function App() {
     }
 
     if (!cvFile) {
-      setCvError('Please attach your CV (PDF, DOC, or DOCX) before submitting.');
+      setCvError('Please attach your CV (PDF or DOCX) before submitting.');
       return;
     }
 
@@ -500,36 +395,40 @@ export default function App() {
 
     try {
       const payload = new FormData();
-      payload.append('email', email.trim());
-      payload.append('first_name', formData.first_name.trim());
-      payload.append('last_name', formData.last_name.trim());
-      payload.append('phone', formattedPhone);
+      // Field names match POST /api/applications (multipart form)
       payload.append('job_id', String(formData.job_id));
+      payload.append(
+        'name',
+        `${formData.first_name.trim()} ${formData.last_name.trim()}`.trim()
+      );
+      payload.append('email', email.trim());
+      if (formattedPhone) payload.append('phone', formattedPhone);
       payload.append('consent_given', String(formData.consent_given));
-      payload.append('screening_answers', JSON.stringify(formData.screening_answers));
-      payload.append('resume', cvFile);
+      payload.append('cv_file', cvFile);
 
       const res = await fetch(`${API_BASE}/applications`, {
         method: 'POST',
         body: payload,
       });
 
-      if (!res.ok && res.status !== 404 && res.status !== 405) {
+      if (!res.ok) {
         const errData = await res.json().catch(() => ({}));
-        const msg = errData.detail || errData.message || 'Could not submit application.';
+        const fieldErrors = Array.isArray(errData.errors)
+          ? errData.errors.map((err) => `${err.field}: ${err.message}`).join('; ')
+          : '';
+        const msg =
+          fieldErrors || errData.message || errData.detail || 'Could not submit application.';
         setFormError(msg);
         triggerToast('error', msg);
         return;
       }
 
-      const data = await res.json().catch(() => null);
-      appendLocalApplication(formattedPhone, data?.id ?? data?.application_id ?? null);
       setStep('success');
       triggerToast('success', 'Application submitted successfully.');
     } catch {
-      appendLocalApplication(formattedPhone);
-      setStep('success');
-      triggerToast('success', 'Application saved locally.');
+      const msg = 'Unable to reach the server. Your application was not submitted.';
+      setFormError(msg);
+      triggerToast('error', msg);
     } finally {
       setSubmitting(false);
     }
@@ -598,8 +497,8 @@ export default function App() {
     return (
       <JobsManagement
         currentUser={currentUser}
-        jobs={jobs}
-        setJobs={setJobs}
+        jobs={staffJobs}
+        setJobs={setStaffJobs}
         applications={applications}
         setApplications={setApplications}
         onLogout={handleLogout}
@@ -866,9 +765,9 @@ export default function App() {
               />
             </div>
 
-            {filteredOpenJobs.length === 0 ? (
+            {jobsLoading || jobsError || filteredOpenJobs.length === 0 ? (
               <div className="hl-pop-in bg-[#F3EFEA] border border-[#EBE5DE] rounded-3xl p-8 font-sans text-sm text-[#796E65]">
-                No matching open roles found.
+                {jobsLoading ? 'Loading open roles...' : jobsError || 'No matching open roles found.'}
               </div>
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
@@ -1176,11 +1075,11 @@ export default function App() {
                     {/* CV Upload */}
                     <div>
                       <label className="block text-xs font-medium text-[#796E65] mb-1.5 uppercase tracking-wider">
-                        Resume / CV (PDF, DOC, DOCX · Max 5 MB) *
+                        Resume / CV (PDF or DOCX · Max 5 MB) *
                       </label>
                       <input
                         type="file"
-                        accept=".pdf,.doc,.docx,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                        accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
                         onChange={handleCvChange}
                         className="w-full px-3.5 py-2.5 bg-[#FBF9F5] text-xs text-[#796E65] border border-dashed border-[#DED6CC] hover:border-[#C86D51] rounded-xl file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-medium file:bg-[#EBE5DE] file:text-[#2C2825] hover:file:bg-[#DED6CC] cursor-pointer transition-colors"
                       />
@@ -1372,7 +1271,7 @@ export default function App() {
                         last_name: '',
                         countryCode: '+961',
                         phone: '',
-                        job_id: '1',
+                        job_id: '',
                         consent_given: false,
                         screening_answers: {
                           experience_summary: '',

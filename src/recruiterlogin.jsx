@@ -4,7 +4,7 @@ import { setTokens, authFetch, clearTokens } from './auth';
 const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
 
 // TEMPORARY PREVIEW MODE: Flip to false once the backend database is connected (ZN)
-const DEMO_BYPASS = true; // has to be changed bas ta naamol l login api auth
+const DEMO_BYPASS = false; // real login through POST /api/auth/login
 
 export default function RecruiterLogin({
     portalType = 'recruiter',

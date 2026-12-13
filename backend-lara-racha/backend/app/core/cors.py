@@ -12,5 +12,6 @@ def setup_cors(app: FastAPI) -> None:
         allow_origins=origins,                      # never "*"
         allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
         allow_headers=["Authorization", "Content-Type"],
+        expose_headers=["Content-Disposition"],     # lets the frontend read the CV filename
         max_age=600,                                # browser caches the preflight for 10 min
     )

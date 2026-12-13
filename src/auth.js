@@ -102,22 +102,31 @@ export async function authFetch(path, options = {}) {
     return response;
 }
 
+// The server is the only source of truth for the session: without a token that
+// /auth/me accepts there is no user (a cached sessionStorage user would open the
+// workspace while every API call returns 401).
 export async function getMe() {
     if (!getAccessToken() && !getRefreshToken()) {
-        return getSessionUser();
+        setSessionUser(null);
+        return null;
     }
 
     try {
         const res = await authFetch('/auth/me');
-        if (!res.ok) return getSessionUser();
+        if (!res.ok) {
+            clearTokens();
+            return null;
+        }
         const data = await res.json().catch(() => null);
         const user = data?.user || data;
         if (user && user.email) {
             setSessionUser(user);
             return user;
         }
-        return getSessionUser();
+        clearTokens();
+        return null;
     } catch {
-        return getSessionUser();
+        // server unreachable: keep tokens so a reload can resume the session
+        return null;
     }
 }
