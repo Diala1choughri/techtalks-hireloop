@@ -79,7 +79,7 @@ password in SQL makes login fail (`UnknownHashError`). `seed_dev.py` hashes them
 
 | Email | Role | Password |
 |---|---|---|
-| hr@test.com | hr | Test1234! |
+| hr@test.com | hr |  |
 | manager@test.com | manager | Test1234! |
 | interviewer@test.com | interviewer | Test1234! |
 

@@ -11,19 +11,22 @@ bearer = HTTPBearer(auto_error=False)
 ROLE_HR = "hr"
 ROLE_MANAGER = "manager"
 ROLE_INTERVIEWER = "interviewer"
-
+UNAUTHORIZED_HEADERS = {"WWW-Authenticate": "Bearer"}
 
 def get_current_user(creds: HTTPAuthorizationCredentials = Depends(bearer),
                      db: Session = Depends(get_db)) -> User:
     if creds is None:
-        raise HTTPException(status_code=401, detail="Missing token")
+        raise HTTPException(status_code=401, detail="Missing token",
+                            headers=UNAUTHORIZED_HEADERS)
     try:
         payload = decode_token(creds.credentials, "access")
     except ValueError:
-        raise HTTPException(status_code=401, detail="Invalid or expired token")
+        raise HTTPException(status_code=401, detail="Invalid or expired token",
+                            headers=UNAUTHORIZED_HEADERS)
     user = db.get(User, int(payload["sub"]))
     if user is None:
-        raise HTTPException(status_code=401, detail="User no longer exists")
+        raise HTTPException(status_code=401, detail="User no longer exists",
+                            headers=UNAUTHORIZED_HEADERS)
     return user
 
 

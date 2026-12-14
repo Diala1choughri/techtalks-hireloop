@@ -52,3 +52,4 @@ setup_cors(app)   # added last, so it wraps everything else
 @app.get("/")
 def root():
     return {"message": "HireLoop API is running"}
+

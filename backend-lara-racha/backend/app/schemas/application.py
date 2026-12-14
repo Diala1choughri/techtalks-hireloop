@@ -21,3 +21,7 @@ class ApplicationCreateRequest(BaseModel):
 class ApplicationStageUpdateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     new_stage_id: int = Field(gt=0)
+
+class ApplicationStatusUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    status: str = Field(min_length=1, max_length=80)   # a stage name of this job, or "Rejected"

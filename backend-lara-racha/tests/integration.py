@@ -8,7 +8,8 @@ from sqlalchemy.exc import IntegrityError
 from backend.app.database import SessionLocal
 from backend.app.main import app
 from backend.app.models.candidate import Candidate
-from backend.app.models.job import Job, JobStage
+from backend.app.models.job import Job
+from backend.app.models.job_stage import JobStage
 from backend.app.models.user import User
 from backend.app.security import hash_password
 
