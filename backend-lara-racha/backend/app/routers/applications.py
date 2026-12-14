@@ -19,10 +19,12 @@ from sqlalchemy.orm import Session
 from backend.app.core.limiter import PUBLIC_LIMIT, limiter
 from backend.app.database import get_db
 from backend.app.dependencies import get_current_user, require_recruiter
-from backend.app.models.application import Application, ApplicationStageHistory
+from backend.app.models.application import Application
 from backend.app.models.candidate import Candidate
-from backend.app.models.job import Job, JobStage
+from backend.app.models.job import Job
+from backend.app.models.job_stage import JobStage
 from backend.app.models.user import User
+from backend.app.models.application_stage_history import ApplicationStageHistory
 from backend.app.schemas.application import ApplicationStatusUpdate
 
 router = APIRouter(prefix="/api/applications", tags=["Applications"])
@@ -297,7 +299,7 @@ def update_application_status(application_id: int, body: ApplicationStatusUpdate
         target = next((s for s in stages
                        if stage_column(s.stage_name, s.stage_order, max_order) == body.status), None)
         if target is None:
-            raise HTTPException(status_code=400,
+            raise HTTPException(status_code=422,
                                 detail=f"This job has no '{body.status}' stage")
         reopened = application.status == "closed"
         if not reopened and stage_column(current.stage_name, current.stage_order, max_order) == body.status:
