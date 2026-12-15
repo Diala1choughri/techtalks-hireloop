@@ -16,6 +16,11 @@ export default function JobsManagement({
     currentUser,
     jobs = [],
     setJobs,
+    jobsLoading = false,
+    jobsError = '',
+    onRefreshJobs,
+    onCreateJob,
+    onUpdateJob,
     applications = [],
     setApplications,
     onLogout,
@@ -35,6 +40,8 @@ export default function JobsManagement({
     const [copiedId, setCopiedId] = useState(null);
     const [filterStatus, setFilterStatus] = useState('All');
     const [stageSyncError, setStageSyncError] = useState('');
+    const [jobActionError, setJobActionError] = useState('');
+    const [savingJob, setSavingJob] = useState(false);
 
     const [jobModalOpen, setJobModalOpen] = useState(false);
     const [modalEditingJob, setModalEditingJob] = useState(null);
@@ -112,7 +119,6 @@ export default function JobsManagement({
         const today = new Date().toISOString().slice(0, 10);
         setStageSyncError('');
 
-        // 1. Optimistic UI update + history append
         setApplications((prev) =>
             prev.map((app) => {
                 if (String(app.id) !== String(appId) || app.stage === nextStage) return app;
@@ -134,12 +140,10 @@ export default function JobsManagement({
             })
         );
 
-        // Skip backend PATCH for local seed records
         if (String(appId).startsWith('app-')) {
             return;
         }
 
-        // 2. Persist to FastAPI backend
         try {
             const res = await authFetch(`/applications/${appId}/status`, {
                 method: 'PATCH',
@@ -151,7 +155,6 @@ export default function JobsManagement({
                 throw new Error(errData.detail || errData.message || 'Failed to save stage update.');
             }
         } catch (err) {
-            // 3. Roll back on failure
             setApplications(previousApplications);
             setStageSyncError(err?.message || 'Could not persist stage change. Reverted.');
         }
@@ -178,6 +181,7 @@ export default function JobsManagement({
         setStatus('Open');
         setSkillsText('');
         setTitleError('');
+        setJobActionError('');
         setEditingId(null);
         setShowForm(false);
     };
@@ -195,75 +199,136 @@ export default function JobsManagement({
         setStatus(job.status);
         setSkillsText((job.skills || []).map((s) => `${s.name}:${s.weight}`).join(', '));
         setTitleError('');
+        setJobActionError('');
         setShowForm(true);
     };
 
-    const handleSaveJob = (e) => {
+    const handleSaveJob = async (e) => {
         e.preventDefault();
         if (!title.trim()) {
             setTitleError('Please enter a job title before saving.');
             return;
         }
         setTitleError('');
+        setJobActionError('');
 
         const formattedSkills = parseSkills(skillsText);
+        const payload = {
+            company: currentUser?.company || 'HireLoop',
+            title: title.trim(),
+            department: department.trim(),
+            description: description.trim(),
+            status,
+            skills: formattedSkills,
+            archived: false,
+        };
 
-        if (editingId) {
-            setJobs(
-                jobs.map((job) =>
-                    job.id === editingId
-                        ? { ...job, title, department, description, status, skills: formattedSkills }
-                        : job
-                )
-            );
-        } else {
-            const newJob = {
-                id: String(Date.now()),
-                title,
-                department,
-                description,
-                status,
-                skills: formattedSkills,
-                archived: false,
-            };
-            setJobs([newJob, ...jobs]);
+        setSavingJob(true);
+        try {
+            if (editingId) {
+                if (onUpdateJob) {
+                    const result = await onUpdateJob(editingId, payload);
+                    if (result && result.ok === false) {
+                        setJobActionError(result.error || 'Could not update role.');
+                        return;
+                    }
+                } else if (setJobs) {
+                    setJobs(
+                        jobs.map((job) =>
+                            job.id === editingId ? { ...job, ...payload } : job
+                        )
+                    );
+                }
+            } else if (onCreateJob) {
+                const result = await onCreateJob(payload);
+                if (result && result.ok === false) {
+                    setJobActionError(result.error || 'Could not create role.');
+                    return;
+                }
+            } else if (setJobs) {
+                const newJob = {
+                    id: String(Date.now()),
+                    ...payload,
+                };
+                setJobs([newJob, ...jobs]);
+            }
+
+            resetForm();
+        } finally {
+            setSavingJob(false);
         }
-
-        resetForm();
     };
 
-    const handleModalSaveJob = (jobPayload) => {
+    const handleModalSaveJob = async (jobPayload) => {
+        setJobActionError('');
         if (jobPayload.id) {
-            setJobs(
-                jobs.map((job) =>
-                    job.id === jobPayload.id ? { ...job, ...jobPayload } : job
-                )
-            );
+            if (onUpdateJob) {
+                const result = await onUpdateJob(jobPayload.id, jobPayload);
+                if (result && result.ok === false) {
+                    setJobActionError(result.error || 'Could not update role.');
+                }
+            } else if (setJobs) {
+                setJobs(
+                    jobs.map((job) =>
+                        job.id === jobPayload.id ? { ...job, ...jobPayload } : job
+                    )
+                );
+            }
         } else {
-            const newJob = {
-                id: String(Date.now()),
+            const payload = {
+                company: jobPayload.company || currentUser?.company || 'HireLoop',
                 title: jobPayload.title,
                 department: jobPayload.department || '',
                 location: jobPayload.location || '',
                 description: jobPayload.description || '',
-                status: 'Open',
-                skills: [],
+                status: jobPayload.status || 'Open',
+                skills: jobPayload.skills || [],
                 archived: false,
             };
-            setJobs([newJob, ...jobs]);
+
+            if (onCreateJob) {
+                const result = await onCreateJob(payload);
+                if (result && result.ok === false) {
+                    setJobActionError(result.error || 'Could not create role.');
+                }
+            } else if (setJobs) {
+                const newJob = {
+                    id: String(Date.now()),
+                    ...payload,
+                };
+                setJobs([newJob, ...jobs]);
+            }
         }
     };
 
-    const handleStatusChange = (id, nextStatus) => {
-        setJobs(
+    const handleStatusChange = async (id, nextStatus) => {
+        setJobActionError('');
+        if (onUpdateJob) {
+            const result = await onUpdateJob(id, { status: nextStatus, archived: false });
+            if (result && result.ok === false) {
+                setJobActionError(result.error || 'Could not update role status.');
+            }
+            return;
+        }
+
+        setJobs?.(
             jobs.map((job) =>
                 job.id === id ? { ...job, status: nextStatus, archived: false } : job
             )
         );
     };
 
-    const handleArchive = (id) => {
-        setJobs(
+    const handleArchive = async (id) => {
+        setJobActionError('');
+        if (onUpdateJob) {
+            const result = await onUpdateJob(id, { archived: true, status: 'Closed' });
+            if (result && result.ok === false) {
+                setJobActionError(result.error || 'Could not archive role.');
+            }
+            return;
+        }
+
+        setJobs?.(
             jobs.map((job) =>
                 job.id === id ? { ...job, archived: true, status: 'Closed' } : job
             )
@@ -373,6 +438,36 @@ export default function JobsManagement({
                         <button
                             type="button"
                             onClick={() => setStageSyncError('')}
+                            className="text-[11px] font-medium underline ml-4"
+                        >
+                            Dismiss
+                        </button>
+                    </div>
+                )}
+
+                {jobsError && (
+                    <div className="max-w-4xl mx-auto mb-6 p-3.5 rounded-2xl bg-[#F5E4DE] border border-[#E7C6B9] text-xs font-sans text-[#A65D37] flex items-center justify-between gap-3">
+                        <span>{jobsError}</span>
+                        <div className="flex items-center gap-3 shrink-0">
+                            {onRefreshJobs && (
+                                <button
+                                    type="button"
+                                    onClick={onRefreshJobs}
+                                    className="px-3 py-1 rounded-lg bg-[#C86D51] hover:bg-[#B35C41] text-white text-[11px] font-medium transition"
+                                >
+                                    Retry
+                                </button>
+                            )}
+                        </div>
+                    </div>
+                )}
+
+                {jobActionError && (
+                    <div className="max-w-4xl mx-auto mb-6 p-3.5 rounded-2xl bg-[#F5E4DE] border border-[#E7C6B9] text-xs font-sans text-[#A65D37] flex items-center justify-between">
+                        <span>{jobActionError}</span>
+                        <button
+                            type="button"
+                            onClick={() => setJobActionError('')}
                             className="text-[11px] font-medium underline ml-4"
                         >
                             Dismiss
@@ -613,6 +708,7 @@ export default function JobsManagement({
                                     </h2>
                                     <button
                                         type="button"
+                                        disabled={savingJob}
                                         onClick={resetForm}
                                         className="text-xs text-[#8C7A6B] hover:text-[#2C2825]"
                                     >
@@ -706,9 +802,10 @@ export default function JobsManagement({
                                 <div className="pt-2 flex justify-end gap-3">
                                     <button
                                         type="submit"
-                                        className="px-6 py-2.5 bg-[#C86D51] hover:bg-[#B35C41] text-white font-medium rounded-xl transition text-xs shadow-sm"
+                                        disabled={savingJob}
+                                        className="px-6 py-2.5 bg-[#C86D51] hover:bg-[#B35C41] disabled:opacity-60 text-white font-medium rounded-xl transition text-xs shadow-sm"
                                     >
-                                        {editingId ? 'Save Changes' : 'Publish Role'}
+                                        {savingJob ? 'Saving...' : editingId ? 'Save Changes' : 'Publish Role'}
                                     </button>
                                 </div>
                             </form>
@@ -731,7 +828,11 @@ export default function JobsManagement({
                         </div>
 
                         <div className="space-y-4">
-                            {visibleJobs.length === 0 ? (
+                            {jobsLoading && jobs.length === 0 ? (
+                                <div className="bg-[#F3EFEA] border border-[#EBE5DE] rounded-3xl p-8 text-center font-sans text-sm text-[#796E65]">
+                                    Loading roles...
+                                </div>
+                            ) : visibleJobs.length === 0 ? (
                                 <div className="bg-[#F3EFEA] border border-[#EBE5DE] rounded-3xl p-8 text-center font-sans text-sm text-[#796E65]">
                                     No roles in this view yet.
                                 </div>

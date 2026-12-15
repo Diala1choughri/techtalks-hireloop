@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import RecruiterLogin from './recruiterlogin';
 import JobsManagement from './JobsManagement';
 import CandidateDashboard from './CandidateDashboard';
@@ -6,6 +6,7 @@ import { getAccessToken, getRefreshToken, getMe, logout } from './auth';
 import { COUNTRY_CODES } from './countrycodes';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
+const USE_MOCKS = String(import.meta.env.VITE_USE_MOCKS || 'false').toLowerCase() === 'true';
 
 const ALLOWED_CV_TYPES = [
   'application/pdf',
@@ -23,6 +24,39 @@ const STATUS_BADGES = {
 };
 
 const STAFF_ROLES = new Set(['admin', 'recruiter', 'hr', 'interviewer']);
+
+const MOCK_JOBS = [
+  {
+    id: '1',
+    company: 'Cedar Tech',
+    title: 'Full-Stack Software Engineer',
+    department: 'Engineering',
+    description: 'Build end-to-end features across React and FastAPI.',
+    status: 'Open',
+    skills: [{ name: 'React', weight: 50 }, { name: 'Python', weight: 50 }],
+    archived: false,
+  },
+  {
+    id: '2',
+    company: 'Byblos Cloud',
+    title: 'Python Backend / FastAPI Developer',
+    department: 'Platform',
+    description: 'Design REST APIs, database schemas, and auth flows.',
+    status: 'Open',
+    skills: [{ name: 'FastAPI', weight: 60 }, { name: 'PostgreSQL', weight: 40 }],
+    archived: false,
+  },
+  {
+    id: '3',
+    company: 'Studio Noor',
+    title: 'React / Tailwind Frontend Engineer',
+    department: 'Design & UI',
+    description: 'Craft clean, responsive interfaces.',
+    status: 'Draft',
+    skills: [{ name: 'React', weight: 60 }, { name: 'Tailwind', weight: 40 }],
+    archived: false,
+  },
+];
 
 const INITIAL_APPLICATIONS = [
   {
@@ -118,6 +152,16 @@ function validateEmailAddress(value) {
   return '';
 }
 
+function normalizeJob(job) {
+  return {
+    ...job,
+    id: String(job.id ?? job.job_id),
+    archived: Boolean(job.archived),
+    status: job.status || 'Open',
+    skills: Array.isArray(job.skills) ? job.skills : [],
+  };
+}
+
 export default function App() {
   const [showRoleModal, setShowRoleModal] = useState(false);
   const [loginPortal, setLoginPortal] = useState('recruiter'); // 'employee' | 'recruiter'
@@ -154,9 +198,9 @@ export default function App() {
   const [formError, setFormError] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
-  const triggerToast = (type, message) => {
+  const triggerToast = useCallback((type, message) => {
     setToast({ type, message });
-  };
+  }, []);
 
   useEffect(() => {
     if (!toast) return;
@@ -164,54 +208,181 @@ export default function App() {
     return () => clearTimeout(timer);
   }, [toast]);
 
-  // Job management
-  const [jobs, setJobs] = useState([
-    {
-      id: '1',
-      company: 'Cedar Tech',
-      title: 'Full-Stack Software Engineer',
-      department: 'Engineering',
-      description: 'Build end-to-end features across React and FastAPI.',
-      status: 'Open',
-      skills: [{ name: 'React', weight: 50 }, { name: 'Python', weight: 50 }],
-      archived: false,
+  // Live jobs state + loading & inline error states
+  const [jobs, setJobs] = useState(() => (USE_MOCKS ? MOCK_JOBS.map(normalizeJob) : []));
+  const [jobsLoading, setJobsLoading] = useState(!USE_MOCKS);
+  const [jobsError, setJobsError] = useState('');
+
+  const fetchJobs = useCallback(async () => {
+    if (USE_MOCKS) {
+      setJobs(MOCK_JOBS.map(normalizeJob));
+      setJobsError('');
+      setJobsLoading(false);
+      return;
+    }
+
+    setJobsLoading(true);
+    setJobsError('');
+
+    try {
+      const res = await fetch(`${API_BASE}/jobs`);
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData.detail || errData.message || `Failed to load jobs (${res.status}).`);
+      }
+
+      const data = await res.json().catch(() => []);
+      const list = Array.isArray(data)
+        ? data
+        : Array.isArray(data.jobs)
+          ? data.jobs
+          : Array.isArray(data.items)
+            ? data.items
+            : [];
+
+      const normalized = list.map(normalizeJob);
+      setJobs(normalized);
+
+      setFormData((prev) => {
+        const currentExists = normalized.some((j) => String(j.id) === String(prev.job_id));
+        if (currentExists) return prev;
+        const firstOpen = normalized.find((j) => j.status === 'Open' && !j.archived) || normalized[0];
+        return firstOpen ? { ...prev, job_id: String(firstOpen.id) } : prev;
+      });
+    } catch (err) {
+      setJobsError(err.message || 'Could not load open roles from the server.');
+    } finally {
+      setJobsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    fetchJobs();
+  }, [fetchJobs]);
+
+  // Optimistic create (POST /api/jobs) and update/archive (PATCH /api/jobs/{id})
+  const createJobOptimistic = useCallback(
+    async (newJobPayload) => {
+      const tempId = `temp-${Date.now()}`;
+      let previousJobs = [];
+      const optimisticJob = normalizeJob({
+        ...newJobPayload,
+        id: tempId,
+        archived: Boolean(newJobPayload.archived),
+        status: newJobPayload.status || 'Open',
+      });
+
+      setJobs((prev) => {
+        previousJobs = prev;
+        return [optimisticJob, ...prev];
+      });
+
+      if (USE_MOCKS) {
+        triggerToast('success', 'Role created (mock mode).');
+        return { ok: true, job: optimisticJob };
+      }
+
+      try {
+        const token = getAccessToken();
+        const res = await fetch(`${API_BASE}/jobs`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          },
+          body: JSON.stringify(newJobPayload),
+        });
+
+        if (!res.ok) {
+          const errData = await res.json().catch(() => ({}));
+          throw new Error(errData.detail || errData.message || `Failed to create role (${res.status}).`);
+        }
+
+        const created = await res.json().catch(() => null);
+        const savedJob = normalizeJob(created?.job || created || { ...newJobPayload, id: tempId });
+
+        setJobs((prev) => prev.map((item) => (String(item.id) === tempId ? savedJob : item)));
+        triggerToast('success', 'Role published.');
+        return { ok: true, job: savedJob };
+      } catch (err) {
+        setJobs(previousJobs);
+        const msg = err.message || 'Could not create role.';
+        triggerToast('error', msg);
+        return { ok: false, error: msg };
+      }
     },
-    {
-      id: '2',
-      company: 'Byblos Cloud',
-      title: 'Python Backend / FastAPI Developer',
-      department: 'Platform',
-      description: 'Design REST APIs, database schemas, and auth flows.',
-      status: 'Open',
-      skills: [{ name: 'FastAPI', weight: 60 }, { name: 'PostgreSQL', weight: 40 }],
-      archived: false,
+    [triggerToast]
+  );
+
+  const updateJobOptimistic = useCallback(
+    async (jobId, patchPayload) => {
+      const targetId = String(jobId);
+      let previousJobs = [];
+
+      setJobs((prev) => {
+        previousJobs = prev;
+        return prev.map((item) =>
+          String(item.id) === targetId ? normalizeJob({ ...item, ...patchPayload }) : item
+        );
+      });
+
+      if (USE_MOCKS) {
+        triggerToast('success', 'Role updated (mock mode).');
+        return { ok: true };
+      }
+
+      try {
+        const token = getAccessToken();
+        const res = await fetch(`${API_BASE}/jobs/${encodeURIComponent(targetId)}`, {
+          method: 'PATCH',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          },
+          body: JSON.stringify(patchPayload),
+        });
+
+        if (!res.ok) {
+          const errData = await res.json().catch(() => ({}));
+          throw new Error(errData.detail || errData.message || `Failed to update role (${res.status}).`);
+        }
+
+        const updated = await res.json().catch(() => null);
+        const serverJob = updated?.job || updated;
+        if (serverJob && (serverJob.id !== undefined || serverJob.job_id !== undefined || serverJob.title !== undefined)) {
+          setJobs((prev) =>
+            prev.map((item) =>
+              String(item.id) === targetId ? normalizeJob({ ...item, ...serverJob }) : item
+            )
+          );
+        }
+
+        triggerToast('success', 'Role updated.');
+        return { ok: true };
+      } catch (err) {
+        setJobs(previousJobs);
+        const msg = err.message || 'Could not update role.';
+        triggerToast('error', msg);
+        return { ok: false, error: msg };
+      }
     },
-    {
-      id: '3',
-      company: 'Studio Noor',
-      title: 'React / Tailwind Frontend Engineer',
-      department: 'Design & UI',
-      description: 'Craft clean, responsive interfaces.',
-      status: 'Draft',
-      skills: [{ name: 'React', weight: 60 }, { name: 'Tailwind', weight: 40 }],
-      archived: false,
-    },
-  ]);
+    [triggerToast]
+  );
 
   // Lifted applications state shared between public portal, Applicant History, and Kanban Board
-  const [applications, setApplications] = useState(INITIAL_APPLICATIONS);
+  const [applications, setApplications] = useState(() => (USE_MOCKS ? INITIAL_APPLICATIONS : []));
 
   const [roleSearch, setRoleSearch] = useState('');
   const openJobs = jobs.filter((job) => job.status === 'Open' && !job.archived);
   const filteredOpenJobs = openJobs.filter((job) => {
     const q = roleSearch.toLowerCase();
     return (
-      job.title.toLowerCase().includes(q) ||
+      (job.title || '').toLowerCase().includes(q) ||
       (job.company || '').toLowerCase().includes(q) ||
       (job.department || '').toLowerCase().includes(q)
     );
   });
-  const selectedJob = jobs.find((job) => job.id === String(formData.job_id));
+  const selectedJob = jobs.find((job) => String(job.id) === String(formData.job_id));
 
   // Auth & navigation state
   const [page, setPage] = useState('public'); // 'public' | 'login' | 'workspace'
@@ -247,7 +418,7 @@ export default function App() {
     const params = new URLSearchParams(window.location.search);
     const jobFromUrl = params.get('job');
     if (jobFromUrl) {
-      setFormData((prev) => ({ ...prev, job_id: jobFromUrl }));
+      setFormData((prev) => ({ ...prev, job_id: String(jobFromUrl) }));
       setShowForm(true);
     }
   }, []);
@@ -600,6 +771,11 @@ export default function App() {
         currentUser={currentUser}
         jobs={jobs}
         setJobs={setJobs}
+        jobsLoading={jobsLoading}
+        jobsError={jobsError}
+        onRefreshJobs={fetchJobs}
+        onCreateJob={createJobOptimistic}
+        onUpdateJob={updateJobOptimistic}
         applications={applications}
         setApplications={setApplications}
         onLogout={handleLogout}
@@ -744,7 +920,33 @@ export default function App() {
           className="flex items-center gap-2.5 shrink-0 group cursor-pointer"
           onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
         >
-          <span className="font-medium tracking-wide text-lg text-[#2C2825]">HireLoop</span>
+          <svg
+            width="30"
+            height="18"
+            viewBox="0 0 38 20"
+            fill="none"
+            xmlns="http://www.w3.org/2000/svg"
+            className="shrink-0"
+            aria-label="HireLoop Logo"
+          >
+            <path
+              d="M19 10C15.5 5.2 12.2 3 9.5 3C5.35786 3 2 6.13401 2 10C2 13.866 5.35786 17 9.5 17C12.2 17 15.5 14.8 19 10Z"
+              stroke="#1E293B"
+              strokeWidth="3.2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+            <path
+              d="M19 10C22.5 14.8 25.8 17 28.5 17C32.6421 17 36 13.866 36 10C36 6.13401 32.6421 3 28.5 3C25.8 3 22.5 5.2 19 10Z"
+              stroke="#C86D51"
+              strokeWidth="3.2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </svg>
+          <span className="font-serif font-medium tracking-tight text-xl text-[#2C2825]">
+            HireLoop
+          </span>
         </div>
 
         <div className="flex items-center font-sans">
@@ -866,7 +1068,23 @@ export default function App() {
               />
             </div>
 
-            {filteredOpenJobs.length === 0 ? (
+            {jobsLoading ? (
+              <div className="bg-[#F3EFEA] border border-[#EBE5DE] rounded-3xl p-8 font-sans text-sm text-[#796E65] flex items-center gap-2.5">
+                <span className="w-2 h-2 rounded-full bg-[#C86D51] animate-ping" />
+                Loading open roles...
+              </div>
+            ) : jobsError ? (
+              <div className="hl-pop-in bg-[#F5E4DE]/60 border border-[#C86D51] rounded-3xl p-6 font-sans text-xs text-[#A65D37] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <span>{jobsError}</span>
+                <button
+                  type="button"
+                  onClick={fetchJobs}
+                  className="px-4 py-2 rounded-xl bg-[#C86D51] hover:bg-[#B35C41] text-white font-medium transition shrink-0 self-start sm:self-auto"
+                >
+                  Retry
+                </button>
+              </div>
+            ) : filteredOpenJobs.length === 0 ? (
               <div className="hl-pop-in bg-[#F3EFEA] border border-[#EBE5DE] rounded-3xl p-8 font-sans text-sm text-[#796E65]">
                 No matching open roles found.
               </div>
@@ -1173,7 +1391,6 @@ export default function App() {
                       </div>
                     </div>
 
-                    {/* CV Upload */}
                     <div>
                       <label className="block text-xs font-medium text-[#796E65] mb-1.5 uppercase tracking-wider">
                         Resume / CV (PDF, DOC, DOCX · Max 5 MB) *
@@ -1197,7 +1414,6 @@ export default function App() {
                       )}
                     </div>
 
-                    {/* Screening Questions */}
                     <div className="pt-2 border-t border-[#EBE5DE] space-y-4">
                       <span className="block text-xs font-medium text-[#A65D37] uppercase tracking-wider">
                         Screening Questions
@@ -1287,7 +1503,6 @@ export default function App() {
                       </div>
                     </div>
 
-                    {/* Consent Checkbox */}
                     <div>
                       <label
                         className={`flex items-start gap-3 p-3.5 bg-[#FBF9F5] border rounded-xl cursor-pointer transition ${consentError ? 'border-[#C86D51]' : 'border-[#EBE5DE] hover:border-[#D4C7B8]'
@@ -1372,7 +1587,7 @@ export default function App() {
                         last_name: '',
                         countryCode: '+961',
                         phone: '',
-                        job_id: '1',
+                        job_id: String(openJobs[0]?.id || '1'),
                         consent_given: false,
                         screening_answers: {
                           experience_summary: '',
