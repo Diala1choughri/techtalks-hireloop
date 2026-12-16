@@ -33,3 +33,10 @@ def require_roles(*allowed_roles: str):
             raise HTTPException(status_code=403, detail="You do not have permission")
         return user
     return checker
+
+
+
+
+# Roles allowed to manage jobs and move candidates through the pipeline
+RECRUITER_ROLES = (ROLE_HR, ROLE_MANAGER)
+require_recruiter = require_roles(*RECRUITER_ROLES)

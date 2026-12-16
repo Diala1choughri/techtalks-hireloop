@@ -8,7 +8,7 @@ from dotenv import load_dotenv
 load_dotenv()
 JWT_SECRET = os.environ["JWT_SECRET"]
 ALGORITHM = "HS256"
-ACCESS_MINUTES = 1
+ACCESS_MINUTES = 15
 REFRESH_DAYS = 7
 
 
