@@ -1,46 +1,132 @@
-import { useEffect, useState } from "react";
-import { authFetch } from "./auth";
+import React, { useEffect, useState } from 'react';
+import { authFetch } from './auth';
 
-// The CV endpoint needs the Bearer token, so an <iframe src> or <a href> to it
-// would get 401. Fetch it with authFetch and show/download it as a blob URL.
+function extractFilename(contentDisposition, fallback = 'candidate_CV.pdf') {
+    if (!contentDisposition) return fallback;
+    const utf8Match = contentDisposition.match(/filename\*=UTF-8''([^;]+)/i);
+    if (utf8Match && utf8Match[1]) {
+        return decodeURIComponent(utf8Match[1]).replace(/["']/g, '');
+    }
+    const asciiMatch = contentDisposition.match(/filename="?([^";]+)"?/i);
+    if (asciiMatch && asciiMatch[1]) {
+        return asciiMatch[1].trim();
+    }
+    return fallback;
+}
+
 export default function CandidateCvDrawer({ candidate, onClose }) {
-    const cvUrl = candidate?.cv_url || candidate?.cvUrl || "";
-    const cvName = candidate?.cv_name || candidate?.cvName || "CV";
-    const [blobUrl, setBlobUrl] = useState("");
-    const [isPdf, setIsPdf] = useState(false);
-    const [error, setError] = useState("");
-    const [loading, setLoading] = useState(false);
+    const [fileUrl, setFileUrl] = useState('');
+    const [fileName, setFileName] = useState('');
+    const [mimeType, setMimeType] = useState('');
+    const [loadingCv, setLoadingCv] = useState(false);
+    const [cvError, setCvError] = useState('');
+
+    const applicationId = candidate?.application_id || candidate?.id;
+    const candidateName = candidate?.full_name || candidate?.name || 'Candidate';
+    const initialCvName =
+        candidate?.cv_name || `${candidateName.trim().replace(/\s+/g, '_')}_CV`;
+    const hasCv = Boolean(
+        candidate?.cv_url ||
+        candidate?.cvUrl ||
+        candidate?.cv_name ||
+        candidate?.cv_file_path ||
+        applicationId
+    );
 
     useEffect(() => {
-        if (!cvUrl) return undefined;
-        let objectUrl = "";
-        let active = true;
-        setBlobUrl("");
-        setError("");
-        setLoading(true);
+        if (!candidate || !applicationId || !hasCv) {
+            setFileUrl('');
+            setFileName('');
+            setMimeType('');
+            setCvError('');
+            setLoadingCv(false);
+            return;
+        }
 
-        authFetch(cvUrl)
-            .then(async (res) => {
+        let isCancelled = false;
+        let objectUrl = '';
+
+        async function fetchCv() {
+            setLoadingCv(true);
+            setCvError('');
+            setFileUrl('');
+            setFileName(initialCvName);
+
+            try {
+                const res = await authFetch(`/applications/${applicationId}/cv`);
+
                 if (!res.ok) {
-                    const data = await res.json().catch(() => ({}));
-                    throw new Error(data.message || data.detail || "Could not load the CV.");
+                    const errData = await res.json().catch(() => ({}));
+                    throw new Error(
+                        errData.detail ||
+                        errData.message ||
+                        (res.status === 404
+                            ? 'CV file not found on the server.'
+                            : `Failed to load CV (${res.status}).`)
+                    );
                 }
+
                 const blob = await res.blob();
-                if (!active) return;
+                const detectedMime =
+                    blob.type || res.headers.get('content-type') || 'application/octet-stream';
+                const inferredExt = detectedMime.includes('pdf')
+                    ? '.pdf'
+                    : detectedMime.includes('wordprocessingml')
+                        ? '.docx'
+                        : '';
+                const defaultName = initialCvName.includes('.')
+                    ? initialCvName
+                    : `${initialCvName}${inferredExt || '.pdf'}`;
+                const resolvedName = extractFilename(
+                    res.headers.get('content-disposition'),
+                    defaultName
+                );
+
                 objectUrl = URL.createObjectURL(blob);
-                setIsPdf(blob.type === "application/pdf");
-                setBlobUrl(objectUrl);
-            })
-            .catch((err) => active && setError(err.message || "Could not load the CV."))
-            .finally(() => active && setLoading(false));
+
+                if (isCancelled) {
+                    URL.revokeObjectURL(objectUrl);
+                    return;
+                }
+
+                setFileUrl(objectUrl);
+                setFileName(resolvedName);
+                setMimeType(detectedMime);
+            } catch (err) {
+                if (!isCancelled) {
+                    setCvError(err.message || 'Could not load CV file.');
+                }
+            } finally {
+                if (!isCancelled) {
+                    setLoadingCv(false);
+                }
+            }
+        }
+
+        fetchCv();
 
         return () => {
-            active = false;
-            if (objectUrl) URL.revokeObjectURL(objectUrl);
+            isCancelled = true;
+            if (objectUrl) {
+                URL.revokeObjectURL(objectUrl);
+            }
         };
-    }, [cvUrl]);
+    }, [candidate, applicationId, hasCv, initialCvName]);
 
     if (!candidate) return null;
+
+    const handleDownload = () => {
+        if (!fileUrl) return;
+        const link = document.createElement('a');
+        link.href = fileUrl;
+        link.download = fileName || initialCvName;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+    };
+
+    const isPdf =
+        mimeType.includes('pdf') || (fileName || initialCvName).toLowerCase().endsWith('.pdf');
 
     return (
         <div className="fixed inset-0 z-50 flex justify-end bg-black/40">
@@ -86,47 +172,75 @@ export default function CandidateCvDrawer({ candidate, onClose }) {
                     <div>
                         <span className="text-gray-500">Phone: </span>
                         <span className="font-medium text-gray-800">
-                            {candidate.phone || "N/A"}
+                            {candidate.phone || 'N/A'}
                         </span>
                     </div>
                 </div>
 
-                {/* CV Preview Area */}
+                {/* CV Preview & Download Area */}
                 <div className="flex-1 overflow-y-auto p-5">
-                    <div className="mb-3 flex items-center justify-between">
-                        <h3 className="text-sm font-semibold text-gray-800">CV Preview</h3>
-                        {blobUrl && (
-                            <a
-                                href={blobUrl}
-                                download={cvName}
-                                className="text-sm font-medium text-blue-600 hover:underline"
-                            >
-                                Download CV ↓
-                            </a>
+                    <div className="mb-3 flex items-center justify-between gap-3">
+                        <div className="min-w-0">
+                            <h3 className="text-sm font-semibold text-gray-800">CV Preview</h3>
+                            {hasCv && (
+                                <p className="truncate text-xs text-gray-500">
+                                    {fileName || initialCvName}
+                                </p>
+                            )}
+                        </div>
+
+                        {fileUrl && (
+                            <div className="flex shrink-0 items-center gap-3">
+                                <button
+                                    type="button"
+                                    onClick={handleDownload}
+                                    className="rounded-md bg-gray-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-gray-800"
+                                >
+                                    Download CV
+                                </button>
+                                <a
+                                    href={fileUrl}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="text-sm font-medium text-blue-600 hover:underline"
+                                >
+                                    Open in new tab ↗
+                                </a>
+                            </div>
                         )}
                     </div>
 
-                    {!cvUrl ? (
+                    {!hasCv ? (
                         <div className="flex h-48 items-center justify-center rounded-lg border border-dashed border-gray-300 text-sm text-gray-500">
                             No CV file uploaded for this candidate.
                         </div>
-                    ) : loading ? (
-                        <div className="flex h-48 items-center justify-center text-sm text-gray-500">
+                    ) : loadingCv ? (
+                        <div className="flex h-48 items-center justify-center rounded-lg border border-gray-200 text-sm text-gray-500">
                             Loading CV...
                         </div>
-                    ) : error ? (
-                        <div className="flex h-48 items-center justify-center rounded-lg border border-dashed border-red-200 text-sm text-red-600">
-                            {error}
+                    ) : cvError ? (
+                        <div className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700">
+                            {cvError}
                         </div>
-                    ) : isPdf ? (
+                    ) : isPdf && fileUrl ? (
                         <iframe
-                            src={blobUrl}
+                            src={fileUrl}
                             title="Candidate CV"
                             className="h-[70vh] w-full rounded-lg border border-gray-200"
                         />
                     ) : (
-                        <div className="flex h-48 items-center justify-center rounded-lg border border-dashed border-gray-300 text-sm text-gray-500">
-                            DOCX files cannot be previewed. Use “Download CV”.
+                        <div className="flex h-56 flex-col items-center justify-center gap-3 rounded-lg border border-dashed border-gray-300 bg-gray-50 p-6 text-center">
+                            <p className="text-sm text-gray-700">
+                                Inline preview is only available for PDF files. Click below to
+                                download <span className="font-medium">{fileName}</span>.
+                            </p>
+                            <button
+                                type="button"
+                                onClick={handleDownload}
+                                className="rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700"
+                            >
+                                Download {fileName}
+                            </button>
                         </div>
                     )}
                 </div>

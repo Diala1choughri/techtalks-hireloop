@@ -1,21 +1,18 @@
 import React, { useState } from 'react';
 import { setTokens, authFetch, clearTokens } from './auth';
 
-const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
-
-// TEMPORARY PREVIEW MODE: Flip to false once the backend database is connected (ZN)
-const DEMO_BYPASS = false; // has to be changed bas ta naamol l login api auth
+const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:8000/api';
+const DEMO_BYPASS = false;
 
 export default function RecruiterLogin({
-    portalType = 'recruiter',
     onBack,
     onLoginSuccess,
 }) {
-    const isEmployeePortal = portalType === 'employee';
     const [mode, setMode] = useState('login'); // 'login' | 'register'
     const [name, setName] = useState('');
     const [email, setEmail] = useState('');
     const [password, setPassword] = useState('');
+    const [showPassword, setShowPassword] = useState(false);
     const [error, setError] = useState('');
     const [loading, setLoading] = useState(false);
 
@@ -33,16 +30,12 @@ export default function RecruiterLogin({
             return;
         }
 
-        // Temporary preview login so we can test the workspace & dashboards without a backend
         if (DEMO_BYPASS) {
             onLoginSuccess({
-                id: isEmployeePortal ? 'demo-candidate-1' : 'demo-user-1',
-                name:
-                    name.trim() ||
-                    email.split('@')[0] ||
-                    (isEmployeePortal ? 'Candidate Preview' : 'Team Preview'),
+                id: 'demo-user-1',
+                name: name.trim() || email.split('@')[0] || 'Team Preview',
                 email: email.trim(),
-                role: isEmployeePortal ? 'candidate' : 'hr',
+                role: 'recruiter',
             });
             return;
         }
@@ -56,7 +49,7 @@ export default function RecruiterLogin({
                         name: name.trim(),
                         email: email.trim(),
                         password,
-                        role: isEmployeePortal ? 'candidate' : 'recruiter',
+                        role: 'recruiter',
                     }
                     : { email: email.trim(), password };
 
@@ -85,7 +78,6 @@ export default function RecruiterLogin({
             if (accessToken) {
                 setTokens(accessToken, refreshToken);
 
-                // Verify session and get authoritative user & role from /me when token auth is active
                 const meRes = await authFetch('/auth/me');
                 if (meRes.ok) {
                     const meData = await meRes.json().catch(() => ({}));
@@ -97,7 +89,6 @@ export default function RecruiterLogin({
                 }
             }
 
-            // Current backend /api/auth/login returns { user: { user_id, company_id, name, email, role } }
             const directUser = authData.user || (authData.email ? authData : null);
             if (!directUser || !directUser.email) {
                 clearTokens();
@@ -115,7 +106,6 @@ export default function RecruiterLogin({
 
     return (
         <div className="min-h-screen bg-[#FBF9F5] text-[#2C2825] font-serif flex flex-col justify-between selection:bg-[#D4A373] selection:text-white">
-
             {/* Top Navbar */}
             <header className="w-full border-b border-[#EBE5DE] px-8 py-5 flex justify-between items-center bg-[#FBF9F5]/85 backdrop-blur-sm">
                 <div className="flex items-center gap-2.5">
@@ -131,43 +121,22 @@ export default function RecruiterLogin({
                 </button>
             </header>
 
-            {/* Centered Login Card */}
+            {/* Centered Recruiter Login Card */}
             <main className="flex-1 flex items-center justify-center px-6 py-12">
                 <div className="max-w-md w-full bg-[#F3EFEA] border border-[#EBE5DE] rounded-3xl p-8 sm:p-10 shadow-sm space-y-7 text-left">
-
                     <div className="space-y-2">
                         <span className="text-xs font-sans tracking-widest text-[#A65D37] uppercase">
-                            {isEmployeePortal
-                                ? mode === 'login'
-                                    ? 'Candidate Portal'
-                                    : 'Candidate Account'
-                                : mode === 'login'
-                                    ? 'Team Workspace'
-                                    : 'Create Account'}
+                            {mode === 'login' ? 'Team Workspace' : 'Create Account'}
                         </span>
                         <h1 className="text-3xl font-normal text-[#2C2825]">
-                            {mode === 'login'
-                                ? 'Welcome back.'
-                                : isEmployeePortal
-                                    ? 'Create your applicant profile.'
-                                    : 'Join the hiring team.'}
+                            {mode === 'login' ? 'Welcome back.' : 'Join the hiring team.'}
                         </h1>
                         <p className="text-sm font-sans text-[#796E65] leading-relaxed">
-                            {isEmployeePortal
-                                ? mode === 'login'
-                                    ? 'Sign in to view your application history and track live stage updates.'
-                                    : 'Create an account to keep track of your applications in one place.'
-                                : mode === 'login'
-                                    ? 'Sign in to manage open roles, review applicants, and move candidates forward.'
-                                    : 'Set up your workspace profile to get started with the hiring team.'}
+                            {mode === 'login'
+                                ? 'Sign in to manage open roles, review applicants, and move candidates forward.'
+                                : 'Set up your workspace profile to get started with the hiring team.'}
                         </p>
                     </div>
-
-                    {DEMO_BYPASS && (
-                        <div className="p-3 rounded-xl bg-[#FBF9F5] border border-[#EBE5DE] text-xs font-sans text-[#796E65]">
-                            <span className="font-medium text-[#A65D37]">Preview Mode:</span> Enter any email and password to explore the {isEmployeePortal ? 'Candidate Dashboard' : 'Recruiter Workspace'}.
-                        </div>
-                    )}
 
                     {error && (
                         <div className="p-3 rounded-xl bg-[#FBF9F5] border border-[#C86D51] text-xs font-sans text-[#A65D37]">
@@ -186,7 +155,7 @@ export default function RecruiterLogin({
                                     required
                                     value={name}
                                     onChange={(e) => setName(e.target.value)}
-                                    placeholder={isEmployeePortal ? 'Diala Choughari' : 'Yasmina Haddad'}
+                                    placeholder="Yasmina Haddad"
                                     className="w-full px-4 py-3 bg-[#FBF9F5] text-[#2C2825] placeholder-[#B5A89E] border border-[#EBE5DE] rounded-xl focus:outline-none focus:ring-1 focus:ring-[#C86D51] text-sm"
                                 />
                             </div>
@@ -194,14 +163,14 @@ export default function RecruiterLogin({
 
                         <div>
                             <label className="block text-xs font-medium text-[#796E65] mb-1.5 uppercase tracking-wider">
-                                {isEmployeePortal ? 'Email Address' : 'Work Email'}
+                                Work Email
                             </label>
                             <input
                                 type="email"
                                 required
                                 value={email}
                                 onChange={(e) => setEmail(e.target.value)}
-                                placeholder={isEmployeePortal ? 'you@example.com' : 'you@company.com'}
+                                placeholder="you@company.com"
                                 className="w-full px-4 py-3 bg-[#FBF9F5] text-[#2C2825] placeholder-[#B5A89E] border border-[#EBE5DE] rounded-xl focus:outline-none focus:ring-1 focus:ring-[#C86D51] text-sm"
                             />
                         </div>
@@ -210,14 +179,25 @@ export default function RecruiterLogin({
                             <label className="block text-xs font-medium text-[#796E65] mb-1.5 uppercase tracking-wider">
                                 Password
                             </label>
-                            <input
-                                type="password"
-                                required
-                                value={password}
-                                onChange={(e) => setPassword(e.target.value)}
-                                placeholder="••••••••"
-                                className="w-full px-4 py-3 bg-[#FBF9F5] text-[#2C2825] placeholder-[#B5A89E] border border-[#EBE5DE] rounded-xl focus:outline-none focus:ring-1 focus:ring-[#C86D51] text-sm"
-                            />
+                            <div className="relative">
+                                <input
+                                    type={showPassword ? 'text' : 'password'}
+                                    required
+                                    value={password}
+                                    onChange={(e) => setPassword(e.target.value)}
+                                    placeholder="••••••••"
+                                    className="w-full pl-4 pr-16 py-3 bg-[#FBF9F5] text-[#2C2825] placeholder-[#B5A89E] border border-[#EBE5DE] rounded-xl focus:outline-none focus:ring-1 focus:ring-[#C86D51] text-sm"
+                                />
+                                <button
+                                    type="button"
+                                    onClick={() => setShowPassword((prev) => !prev)}
+                                    aria-label={showPassword ? 'Hide password' : 'Show password'}
+                                    aria-pressed={showPassword}
+                                    className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-medium text-[#796E65] hover:text-[#2C2825] px-1.5 py-1 rounded-md transition"
+                                >
+                                    {showPassword ? 'Hide' : 'Show'}
+                                </button>
+                            </div>
                         </div>
 
                         <button
@@ -244,9 +224,7 @@ export default function RecruiterLogin({
                             className="text-xs text-[#796E65] hover:text-[#2C2825] transition"
                         >
                             {mode === 'login'
-                                ? isEmployeePortal
-                                    ? "Don't have an applicant account? Register"
-                                    : "Don't have a team account? Register"
+                                ? "Don't have a team account? Register"
                                 : 'Already have an account? Sign in'}
                         </button>
                     </div>

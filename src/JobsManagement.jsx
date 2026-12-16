@@ -66,6 +66,11 @@ export default function JobsManagement({
     currentUser,
     jobs = [],
     setJobs,
+    jobsLoading = false,
+    jobsError = '',
+    onRefreshJobs,
+    onCreateJob,
+    onUpdateJob,
     applications = [],
     setApplications,
     onLogout,
@@ -85,6 +90,8 @@ export default function JobsManagement({
     const [copiedId, setCopiedId] = useState(null);
     const [filterStatus, setFilterStatus] = useState('All');
     const [stageSyncError, setStageSyncError] = useState('');
+    const [jobActionError, setJobActionError] = useState('');
+    const [savingJob, setSavingJob] = useState(false);
 
     const [jobModalOpen, setJobModalOpen] = useState(false);
     const [modalEditingJob, setModalEditingJob] = useState(null);
@@ -188,6 +195,7 @@ export default function JobsManagement({
         setStatus('Open');
         setSkillsText('');
         setTitleError('');
+        setJobActionError('');
         setEditingId(null);
         setShowForm(false);
     };
@@ -205,6 +213,7 @@ export default function JobsManagement({
         setStatus(job.status);
         setSkillsText((job.skills || []).map((s) => `${s.name}:${s.weight}`).join(', '));
         setTitleError('');
+        setJobActionError('');
         setShowForm(true);
     };
 
@@ -235,6 +244,7 @@ export default function JobsManagement({
             return;
         }
         setTitleError('');
+        setJobActionError('');
 
         const existing = jobs.find((job) => job.id === editingId);
         try {
@@ -391,6 +401,36 @@ export default function JobsManagement({
                         <button
                             type="button"
                             onClick={() => setStageSyncError('')}
+                            className="text-[11px] font-medium underline ml-4"
+                        >
+                            Dismiss
+                        </button>
+                    </div>
+                )}
+
+                {jobsError && (
+                    <div className="max-w-4xl mx-auto mb-6 p-3.5 rounded-2xl bg-[#F5E4DE] border border-[#E7C6B9] text-xs font-sans text-[#A65D37] flex items-center justify-between gap-3">
+                        <span>{jobsError}</span>
+                        <div className="flex items-center gap-3 shrink-0">
+                            {onRefreshJobs && (
+                                <button
+                                    type="button"
+                                    onClick={onRefreshJobs}
+                                    className="px-3 py-1 rounded-lg bg-[#C86D51] hover:bg-[#B35C41] text-white text-[11px] font-medium transition"
+                                >
+                                    Retry
+                                </button>
+                            )}
+                        </div>
+                    </div>
+                )}
+
+                {jobActionError && (
+                    <div className="max-w-4xl mx-auto mb-6 p-3.5 rounded-2xl bg-[#F5E4DE] border border-[#E7C6B9] text-xs font-sans text-[#A65D37] flex items-center justify-between">
+                        <span>{jobActionError}</span>
+                        <button
+                            type="button"
+                            onClick={() => setJobActionError('')}
                             className="text-[11px] font-medium underline ml-4"
                         >
                             Dismiss
@@ -632,6 +672,7 @@ export default function JobsManagement({
                                     </h2>
                                     <button
                                         type="button"
+                                        disabled={savingJob}
                                         onClick={resetForm}
                                         className="text-xs text-[#8C7A6B] hover:text-[#2C2825]"
                                     >
@@ -725,9 +766,10 @@ export default function JobsManagement({
                                 <div className="pt-2 flex justify-end gap-3">
                                     <button
                                         type="submit"
-                                        className="px-6 py-2.5 bg-[#C86D51] hover:bg-[#B35C41] text-white font-medium rounded-xl transition text-xs shadow-sm"
+                                        disabled={savingJob}
+                                        className="px-6 py-2.5 bg-[#C86D51] hover:bg-[#B35C41] disabled:opacity-60 text-white font-medium rounded-xl transition text-xs shadow-sm"
                                     >
-                                        {editingId ? 'Save Changes' : 'Publish Role'}
+                                        {savingJob ? 'Saving...' : editingId ? 'Save Changes' : 'Publish Role'}
                                     </button>
                                 </div>
                             </form>
@@ -750,7 +792,11 @@ export default function JobsManagement({
                         </div>
 
                         <div className="space-y-4">
-                            {visibleJobs.length === 0 ? (
+                            {jobsLoading && jobs.length === 0 ? (
+                                <div className="bg-[#F3EFEA] border border-[#EBE5DE] rounded-3xl p-8 text-center font-sans text-sm text-[#796E65]">
+                                    Loading roles...
+                                </div>
+                            ) : visibleJobs.length === 0 ? (
                                 <div className="bg-[#F3EFEA] border border-[#EBE5DE] rounded-3xl p-8 text-center font-sans text-sm text-[#796E65]">
                                     No roles in this view yet.
                                 </div>

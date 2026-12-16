@@ -32,6 +32,9 @@ schema-original-backup.sql
 *.sln
 *.sw?
 
+# Local environment backups
+*.env*.bak
+.env.local.bak
 # Secrets and Python caches
 .env
 __pycache__/

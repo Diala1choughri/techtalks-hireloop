@@ -1,11 +1,10 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import RecruiterLogin from './recruiterlogin';
 import JobsManagement from './JobsManagement';
-import CandidateDashboard from './CandidateDashboard';
 import { getAccessToken, getRefreshToken, getMe, logout } from './auth';
 import { COUNTRY_CODES } from './countrycodes';
 
-const API_BASE = (import.meta.env.VITE_API_URL || 'http://localhost:5000/api').replace(/\/+$/, '');
+const API_BASE = (import.meta.env.VITE_API_URL || 'http://localhost:8000/api').replace(/\/+$/, '');
 
 const MAX_CV_SIZE_BYTES = 5 * 1024 * 1024; // 5 MB
 
@@ -41,9 +40,17 @@ function validateEmailAddress(value) {
   return '';
 }
 
+function normalizeJob(job) {
+  return {
+    ...job,
+    id: String(job.id ?? job.job_id),
+    archived: Boolean(job.archived),
+    status: job.status || 'Open',
+    skills: Array.isArray(job.skills) ? job.skills : [],
+  };
+}
+
 export default function App() {
-  const [showRoleModal, setShowRoleModal] = useState(false);
-  const [loginPortal, setLoginPortal] = useState('recruiter'); // 'employee' | 'recruiter'
   const [showForm, setShowForm] = useState(false);
   // 'lookup' | 'status' | 'application' | 'success'
   const [step, setStep] = useState('lookup');
@@ -54,7 +61,7 @@ export default function App() {
   const [candidateExists, setCandidateExists] = useState(false);
   const [candidateApplications, setCandidateApplications] = useState([]);
 
-  const [toast, setToast] = useState(null); // { type: 'success' | 'error', message: string }
+  const [toast, setToast] = useState(null);
   const [consentError, setConsentError] = useState('');
   const [activeStageIdx, setActiveStageIdx] = useState(0);
 
@@ -77,9 +84,9 @@ export default function App() {
   const [formError, setFormError] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
-  const triggerToast = (type, message) => {
+  const triggerToast = useCallback((type, message) => {
     setToast({ type, message });
-  };
+  }, []);
 
   useEffect(() => {
     if (!toast) return;
@@ -130,12 +137,12 @@ export default function App() {
   const filteredOpenJobs = openJobs.filter((job) => {
     const q = roleSearch.toLowerCase();
     return (
-      job.title.toLowerCase().includes(q) ||
+      (job.title || '').toLowerCase().includes(q) ||
       (job.company || '').toLowerCase().includes(q) ||
       (job.department || '').toLowerCase().includes(q)
     );
   });
-  const selectedJob = jobs.find((job) => job.id === String(formData.job_id));
+  const selectedJob = jobs.find((job) => String(job.id) === String(formData.job_id));
 
   // Auth & navigation state
   const [page, setPage] = useState('public'); // 'public' | 'login' | 'workspace'
@@ -151,7 +158,7 @@ export default function App() {
 
       try {
         const user = await getMe();
-        if (user) {
+        if (user && isStaffRole(user)) {
           setCurrentUser(user);
           setPage('workspace');
         } else {
@@ -176,7 +183,7 @@ export default function App() {
     const params = new URLSearchParams(window.location.search);
     const jobFromUrl = params.get('job');
     if (jobFromUrl) {
-      setFormData((prev) => ({ ...prev, job_id: jobFromUrl }));
+      setFormData((prev) => ({ ...prev, job_id: String(jobFromUrl) }));
       setShowForm(true);
     }
   }, []);
@@ -436,7 +443,7 @@ export default function App() {
 
   if (authChecking) {
     return (
-      <div className="min-h-screen bg-[#FBF9F5] text-[#796E65] font-sans flex items-center justify-center text-sm px-4">
+      <div className="min-h-screen overflow-x-hidden bg-[#FBF9F5] text-[#796E65] font-sans flex items-center justify-center text-sm px-4">
         <span className="inline-flex items-center gap-2.5">
           <span className="w-2 h-2 rounded-full bg-[#C86D51] animate-ping" />
           Verifying session...
@@ -448,18 +455,13 @@ export default function App() {
   if (page === 'login') {
     return (
       <RecruiterLogin
-        portalType={loginPortal}
         onBack={() => setPage('public')}
         onLoginSuccess={(user) => {
-          const normalizedUser =
-            loginPortal === 'employee' && !user?.role
-              ? { ...user, role: 'candidate' }
-              : user;
-          setCurrentUser(normalizedUser);
+          setCurrentUser(user);
           setPage('workspace');
           triggerToast(
             'success',
-            `Welcome back, ${normalizedUser?.name || normalizedUser?.email || 'User'}.`
+            `Welcome back, ${user?.name || user?.email || 'Recruiter'}.`
           );
         }}
       />
@@ -467,29 +469,14 @@ export default function App() {
   }
 
   if (page === 'workspace') {
-    if (!currentUser) {
+    if (!currentUser || !isStaffRole(currentUser)) {
       return (
         <RecruiterLogin
-          portalType={loginPortal}
           onBack={() => setPage('public')}
           onLoginSuccess={(user) => {
-            const normalizedUser =
-              loginPortal === 'employee' && !user?.role
-                ? { ...user, role: 'candidate' }
-                : user;
-            setCurrentUser(normalizedUser);
+            setCurrentUser(user);
             setPage('workspace');
           }}
-        />
-      );
-    }
-
-    if (!isStaffRole(currentUser)) {
-      return (
-        <CandidateDashboard
-          currentUser={currentUser}
-          onBrowseRoles={handleBrowseRoles}
-          onLogout={handleLogout}
         />
       );
     }
@@ -507,7 +494,7 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen bg-[#FBF9F5] text-[#2C2825] font-serif flex flex-col justify-between selection:bg-[#D4A373] selection:text-white">
+    <div className="min-h-screen w-full max-w-full overflow-x-hidden bg-[#FBF9F5] text-[#2C2825] font-serif flex flex-col justify-between selection:bg-[#D4A373] selection:text-white">
       <style>{`
         @keyframes hlFadeUp {
           from {
@@ -543,12 +530,12 @@ export default function App() {
         <div
           role="status"
           aria-live="polite"
-          className={`hl-pop-in fixed bottom-5 right-5 z-50 max-w-sm px-4 py-3 rounded-2xl border shadow-md font-sans text-xs flex items-center justify-between gap-3 ${toast.type === 'error'
+          className={`hl-pop-in fixed bottom-5 right-5 z-50 max-w-[calc(100vw-2.5rem)] sm:max-w-sm px-4 py-3 rounded-2xl border shadow-md font-sans text-xs flex items-center justify-between gap-3 ${toast.type === 'error'
             ? 'bg-[#FBF9F5] border-[#C86D51] text-[#A65D37]'
             : 'bg-[#2C2825] border-[#2C2825] text-[#FBF9F5]'
             }`}
         >
-          <span>{toast.message}</span>
+          <span className="break-words">{toast.message}</span>
           <button
             type="button"
             onClick={() => setToast(null)}
@@ -560,96 +547,45 @@ export default function App() {
         </div>
       )}
 
-      {/* Role Selector Modal (Employee vs Recruiter) */}
-      {showRoleModal && (
-        <div
-          onClick={() => setShowRoleModal(false)}
-          className="fixed inset-0 bg-[#2C2825]/40 backdrop-blur-xs z-40 flex items-center justify-center p-4 transition-opacity duration-200"
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="hl-pop-in max-w-md w-full bg-[#FBF9F5] border border-[#EBE5DE] rounded-3xl p-6 sm:p-8 shadow-lg space-y-6 text-left"
-          >
-            <div className="flex items-start justify-between gap-4">
-              <div>
-                <span className="text-xs font-sans tracking-widest text-[#A65D37] uppercase">
-                  Sign In
-                </span>
-                <h2 className="text-2xl font-normal text-[#2C2825] mt-1">
-                  Who is signing in?
-                </h2>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowRoleModal(false)}
-                className="text-xs font-sans text-[#8C7A6B] hover:text-[#2C2825] transition"
-              >
-                Close ✕
-              </button>
-            </div>
-
-            <div className="space-y-3 font-sans">
-              <button
-                type="button"
-                onClick={() => {
-                  setShowRoleModal(false);
-                  setLoginPortal('employee');
-                  setPage('login');
-                }}
-                className="w-full p-4 rounded-2xl bg-[#F3EFEA] hover:bg-[#EFEAE3] border border-[#EBE5DE] hover:border-[#C86D51] text-left transition-all duration-200 hover:-translate-y-0.5 flex items-center justify-between gap-4 group"
-              >
-                <div>
-                  <p className="text-sm font-medium text-[#2C2825]">
-                    I&apos;m an Employee / Candidate
-                  </p>
-                  <p className="text-xs text-[#796E65] mt-0.5">
-                    Sign in to view your application history and track status.
-                  </p>
-                </div>
-                <span className="text-sm text-[#C86D51] group-hover:translate-x-1 transition-transform duration-200">
-                  &rarr;
-                </span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setShowRoleModal(false);
-                  setLoginPortal('recruiter');
-                  setPage('login');
-                }}
-                className="w-full p-4 rounded-2xl bg-[#F3EFEA] hover:bg-[#EFEAE3] border border-[#EBE5DE] hover:border-[#C86D51] text-left transition-all duration-200 hover:-translate-y-0.5 flex items-center justify-between gap-4 group"
-              >
-                <div>
-                  <p className="text-sm font-medium text-[#2C2825]">
-                    I&apos;m a Recruiter
-                  </p>
-                  <p className="text-xs text-[#796E65] mt-0.5">
-                    Sign in to manage open roles, review CVs, and move pipeline stages.
-                  </p>
-                </div>
-                <span className="text-sm text-[#C86D51] group-hover:translate-x-1 transition-transform duration-200">
-                  &rarr;
-                </span>
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
       {/* Navbar */}
-      <header className="sticky top-0 z-30 w-full bg-[#FBF9F5]/90 backdrop-blur-md border-b border-[#EBE5DE] px-4 sm:px-8 py-4 sm:py-5 flex justify-between items-center transition-colors">
+      <header className="sticky top-0 z-30 w-full bg-[#FBF9F5]/90 backdrop-blur-md border-b border-[#EBE5DE] px-4 sm:px-8 py-4 sm:py-5 flex justify-between items-center gap-3 transition-colors">
         <div
           className="flex items-center gap-2.5 shrink-0 group cursor-pointer"
           onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
         >
-          <span className="font-medium tracking-wide text-lg text-[#2C2825]">HireLoop</span>
+          <svg
+            width="30"
+            height="18"
+            viewBox="0 0 38 20"
+            fill="none"
+            xmlns="http://www.w3.org/2000/svg"
+            className="shrink-0"
+            aria-label="HireLoop Logo"
+          >
+            <path
+              d="M19 10C15.5 5.2 12.2 3 9.5 3C5.35786 3 2 6.13401 2 10C2 13.866 5.35786 17 9.5 17C12.2 17 15.5 14.8 19 10Z"
+              stroke="#1E293B"
+              strokeWidth="3.2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+            <path
+              d="M19 10C22.5 14.8 25.8 17 28.5 17C32.6421 17 36 13.866 36 10C36 6.13401 32.6421 3 28.5 3C25.8 3 22.5 5.2 19 10Z"
+              stroke="#C86D51"
+              strokeWidth="3.2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </svg>
+          <span className="font-serif font-medium tracking-tight text-xl text-[#2C2825]">
+            HireLoop
+          </span>
         </div>
 
-        <div className="flex items-center font-sans">
+        <div className="flex items-center font-sans shrink-0">
           <button
             type="button"
-            onClick={() => (currentUser ? setPage('workspace') : setShowRoleModal(true))}
+            onClick={() => (currentUser ? setPage('workspace') : setPage('login'))}
             className="text-xs px-4 py-2 rounded-lg bg-[#C86D51] hover:bg-[#B35C41] text-white font-medium transition-all duration-200 hover:-translate-y-0.5 hover:shadow-xs active:translate-y-0"
           >
             {currentUser ? 'Open Workspace →' : 'Sign In →'}
@@ -658,7 +594,7 @@ export default function App() {
       </header>
 
       {/* Main Content Wrapper */}
-      <main className="flex-1">
+      <main className="flex-1 min-w-0">
         <section className="w-full px-4 sm:px-8 pt-14 sm:pt-20 pb-14 sm:pb-16 border-b border-[#EBE5DE]">
           <div className="max-w-4xl mx-auto text-left space-y-6 sm:space-y-7">
             <h1
@@ -712,7 +648,7 @@ export default function App() {
                     key={stage.number}
                     onMouseEnter={() => setActiveStageIdx(idx)}
                     onClick={() => setActiveStageIdx(idx)}
-                    className={`cursor-pointer p-6 sm:p-7 text-left flex flex-col justify-between space-y-5 transition-all duration-200 ${isSelected ? 'bg-[#EFEAE3]' : 'hover:bg-[#EFEAE3]/70'
+                    className={`cursor-pointer p-6 sm:p-7 text-left flex flex-col justify-between space-y-5 transition-all duration-200 min-w-0 ${isSelected ? 'bg-[#EFEAE3]' : 'hover:bg-[#EFEAE3]/70'
                       }`}
                   >
                     <div className="flex items-center gap-3">
@@ -761,7 +697,7 @@ export default function App() {
                 value={roleSearch}
                 onChange={(e) => setRoleSearch(e.target.value)}
                 placeholder="Search role, company, or team..."
-                className="w-full sm:w-64 px-4 py-2.5 bg-[#F3EFEA] text-[#2C2825] placeholder-[#B5A89E] border border-[#EBE5DE] rounded-xl font-sans text-xs focus:outline-none focus:bg-white focus:ring-2 focus:ring-[#C86D51]/25 focus:border-[#C86D51] transition-all duration-200"
+                className="w-full sm:w-64 min-w-0 px-4 py-2.5 bg-[#F3EFEA] text-[#2C2825] placeholder-[#B5A89E] border border-[#EBE5DE] rounded-xl font-sans text-xs focus:outline-none focus:bg-white focus:ring-2 focus:ring-[#C86D51]/25 focus:border-[#C86D51] transition-all duration-200"
               />
             </div>
 
@@ -776,28 +712,28 @@ export default function App() {
                     key={job.id}
                     style={{ animationDelay: `${idx * 75}ms` }}
                     onClick={() => handleSelectRole(job.id)}
-                    className="hl-fade-up group cursor-pointer bg-[#F3EFEA] hover:bg-[#EFEAE3] hover:border-[#D4C7B8] hover:-translate-y-1 border border-[#EBE5DE] rounded-3xl p-5 sm:p-6 flex flex-col justify-between space-y-5 transition-all duration-200 shadow-2xs hover:shadow-md"
+                    className="hl-fade-up group cursor-pointer bg-[#F3EFEA] hover:bg-[#EFEAE3] hover:border-[#D4C7B8] hover:-translate-y-1 border border-[#EBE5DE] rounded-3xl p-5 sm:p-6 flex flex-col justify-between space-y-5 transition-all duration-200 shadow-2xs hover:shadow-md min-w-0"
                   >
                     <div className="space-y-2 font-sans">
                       <div className="flex items-center justify-between gap-2 text-[11px] uppercase tracking-wider text-[#A65D37]">
-                        <span className="inline-flex items-center gap-1.5">
-                          <span className="w-1.5 h-1.5 rounded-full bg-[#C86D51] transition-transform duration-200 group-hover:scale-125" />
-                          {job.company || 'Hiring Team'}
+                        <span className="inline-flex items-center gap-1.5 min-w-0 truncate">
+                          <span className="w-1.5 h-1.5 rounded-full bg-[#C86D51] transition-transform duration-200 group-hover:scale-125 shrink-0" />
+                          <span className="truncate">{job.company || 'Hiring Team'}</span>
                         </span>
-                        {job.department && <span>{job.department}</span>}
+                        {job.department && <span className="shrink-0">{job.department}</span>}
                       </div>
-                      <h3 className="font-serif text-xl font-normal text-[#2C2825] transition-colors duration-200 group-hover:text-[#A65D37]">
+                      <h3 className="font-serif text-xl font-normal text-[#2C2825] transition-colors duration-200 group-hover:text-[#A65D37] break-words">
                         {job.title}
                       </h3>
                       {job.description && (
-                        <p className="text-xs text-[#796E65] leading-relaxed">
+                        <p className="text-xs text-[#796E65] leading-relaxed break-words">
                           {job.description}
                         </p>
                       )}
                     </div>
 
                     <div className="pt-3 border-t border-[#EBE5DE] flex items-center justify-between gap-3 font-sans">
-                      <div className="flex flex-wrap gap-1.5">
+                      <div className="flex flex-wrap gap-1.5 min-w-0">
                         {(job.skills || []).map((skill, i) => (
                           <span
                             key={i}
@@ -829,7 +765,7 @@ export default function App() {
         {/* Application & Status Lookup Panel */}
         {showForm && (
           <section id="apply-section" className="py-12 sm:py-14 px-4 sm:px-6 flex items-center justify-center border-t border-[#EBE5DE] bg-[#F6F2EC]/60">
-            <div className="hl-pop-in max-w-xl w-full bg-[#F3EFEA] border border-[#EBE5DE] rounded-3xl p-6 sm:p-10 shadow-sm space-y-7 text-left">
+            <div className="hl-pop-in max-w-xl w-full min-w-0 bg-[#F3EFEA] border border-[#EBE5DE] rounded-3xl p-6 sm:p-10 shadow-sm space-y-7 text-left">
 
               {selectedJob && step !== 'status' && (
                 <div className="p-3.5 rounded-2xl bg-[#FBF9F5] border border-[#EBE5DE] flex items-center justify-between gap-3 font-sans">
@@ -852,7 +788,7 @@ export default function App() {
               {step === 'lookup' && (
                 <div key="step-lookup" className="hl-pop-in space-y-6">
                   <div className="flex justify-between items-start gap-4">
-                    <div className="space-y-2">
+                    <div className="space-y-2 min-w-0">
                       <span className="text-xs font-sans tracking-widest text-[#A65D37] uppercase">
                         Email Lookup &amp; Status
                       </span>
@@ -871,7 +807,7 @@ export default function App() {
                   </div>
 
                   {lookupError && (
-                    <div className="hl-pop-in p-3 rounded-xl bg-[#FBF9F5] border border-[#C86D51] text-xs font-sans text-[#A65D37]">
+                    <div className="hl-pop-in p-3 rounded-xl bg-[#FBF9F5] border border-[#C86D51] text-xs font-sans text-[#A65D37] break-words">
                       {lookupError}
                     </div>
                   )}
@@ -889,7 +825,7 @@ export default function App() {
                           if (emailError) setEmailError('');
                         }}
                         placeholder="name@example.com"
-                        className={`w-full px-4 py-3.5 bg-[#FBF9F5] text-[#2C2825] placeholder-[#B5A89E] border rounded-xl focus:outline-none focus:bg-white focus:ring-2 focus:ring-[#C86D51]/25 text-sm transition-all duration-200 ${emailError
+                        className={`w-full min-w-0 px-4 py-3.5 bg-[#FBF9F5] text-[#2C2825] placeholder-[#B5A89E] border rounded-xl focus:outline-none focus:bg-white focus:ring-2 focus:ring-[#C86D51]/25 text-sm transition-all duration-200 ${emailError
                           ? 'border-[#C86D51]'
                           : 'border-[#EBE5DE] focus:border-[#C86D51]'
                           }`}
@@ -915,7 +851,7 @@ export default function App() {
               {step === 'status' && (
                 <div key="step-status" className="hl-pop-in space-y-6 font-sans">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-[#EBE5DE] pb-4">
-                    <div>
+                    <div className="min-w-0">
                       <span className="text-xs tracking-widest text-[#A65D37] uppercase">
                         Application Status Tracker
                       </span>
@@ -937,8 +873,8 @@ export default function App() {
                           key={appItem.id || index}
                           className="p-4 rounded-2xl bg-[#FBF9F5] border border-[#EBE5DE] flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-all duration-200 hover:border-[#D4C7B8]"
                         >
-                          <div className="space-y-1">
-                            <p className="text-sm font-medium text-[#2C2825]">
+                          <div className="space-y-1 min-w-0">
+                            <p className="text-sm font-medium text-[#2C2825] break-words">
                               {appItem.job_title || appItem.jobTitle || 'Open Position'}
                             </p>
                             <p className="text-xs text-[#8C7A6B]">
@@ -993,7 +929,7 @@ export default function App() {
                   )}
 
                   {formError && (
-                    <div className="hl-pop-in p-3 rounded-xl bg-[#FBF9F5] border border-[#C86D51] text-xs font-sans text-[#A65D37]">
+                    <div className="hl-pop-in p-3 rounded-xl bg-[#FBF9F5] border border-[#C86D51] text-xs font-sans text-[#A65D37] break-words">
                       {formError}
                     </div>
                   )}
@@ -1008,7 +944,7 @@ export default function App() {
                           value={formData.first_name}
                           onChange={(e) => setFormData({ ...formData, first_name: e.target.value })}
                           placeholder="Alex"
-                          className="w-full px-3.5 py-3 bg-[#FBF9F5] text-[#2C2825] border border-[#EBE5DE] rounded-xl focus:outline-none focus:ring-2 focus:ring-[#C86D51]/25 focus:border-[#C86D51] text-sm transition"
+                          className="w-full min-w-0 px-3.5 py-3 bg-[#FBF9F5] text-[#2C2825] border border-[#EBE5DE] rounded-xl focus:outline-none focus:ring-2 focus:ring-[#C86D51]/25 focus:border-[#C86D51] text-sm transition"
                         />
                       </div>
                       <div>
@@ -1019,7 +955,7 @@ export default function App() {
                           value={formData.last_name}
                           onChange={(e) => setFormData({ ...formData, last_name: e.target.value })}
                           placeholder="Morgan"
-                          className="w-full px-3.5 py-3 bg-[#FBF9F5] text-[#2C2825] border border-[#EBE5DE] rounded-xl focus:outline-none focus:ring-2 focus:ring-[#C86D51]/25 focus:border-[#C86D51] text-sm transition"
+                          className="w-full min-w-0 px-3.5 py-3 bg-[#FBF9F5] text-[#2C2825] border border-[#EBE5DE] rounded-xl focus:outline-none focus:ring-2 focus:ring-[#C86D51]/25 focus:border-[#C86D51] text-sm transition"
                         />
                       </div>
                     </div>
@@ -1028,13 +964,13 @@ export default function App() {
                       <label className="block text-xs font-medium text-[#796E65] mb-1.5 uppercase tracking-wider">
                         Phone Number
                       </label>
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
                         <div className="relative shrink-0">
                           <select
                             value={formData.countryCode || '+961'}
                             onChange={(e) => setFormData({ ...formData, countryCode: e.target.value })}
                             aria-label="Country code"
-                            className="appearance-none h-[46px] pl-3.5 pr-9 bg-[#FBF9F5] text-[#2C2825] text-sm border border-[#EBE5DE] rounded-xl focus:outline-none focus:bg-white focus:ring-2 focus:ring-[#C86D51]/25 focus:border-[#C86D51] transition cursor-pointer"
+                            className="appearance-none w-full sm:w-auto h-[46px] pl-3.5 pr-9 bg-[#FBF9F5] text-[#2C2825] text-sm border border-[#EBE5DE] rounded-xl focus:outline-none focus:bg-white focus:ring-2 focus:ring-[#C86D51]/25 focus:border-[#C86D51] transition cursor-pointer"
                           >
                             {COUNTRY_CODES.map((c) => (
                               <option key={c.iso} value={c.code}>
@@ -1067,12 +1003,11 @@ export default function App() {
                             setFormData({ ...formData, phone: cleaned });
                           }}
                           placeholder="XX XXX XXX"
-                          className="w-full h-[46px] px-3.5 bg-[#FBF9F5] text-[#2C2825] placeholder-[#B5A89E] text-sm border border-[#EBE5DE] rounded-xl focus:outline-none focus:bg-white focus:ring-2 focus:ring-[#C86D51]/25 focus:border-[#C86D51] transition"
+                          className="w-full min-w-0 h-[46px] px-3.5 bg-[#FBF9F5] text-[#2C2825] placeholder-[#B5A89E] text-sm border border-[#EBE5DE] rounded-xl focus:outline-none focus:bg-white focus:ring-2 focus:ring-[#C86D51]/25 focus:border-[#C86D51] transition"
                         />
                       </div>
                     </div>
 
-                    {/* CV Upload */}
                     <div>
                       <label className="block text-xs font-medium text-[#796E65] mb-1.5 uppercase tracking-wider">
                         Resume / CV (PDF or DOCX · Max 5 MB) *
@@ -1081,10 +1016,10 @@ export default function App() {
                         type="file"
                         accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
                         onChange={handleCvChange}
-                        className="w-full px-3.5 py-2.5 bg-[#FBF9F5] text-xs text-[#796E65] border border-dashed border-[#DED6CC] hover:border-[#C86D51] rounded-xl file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-medium file:bg-[#EBE5DE] file:text-[#2C2825] hover:file:bg-[#DED6CC] cursor-pointer transition-colors"
+                        className="w-full min-w-0 px-3.5 py-2.5 bg-[#FBF9F5] text-xs text-[#796E65] border border-dashed border-[#DED6CC] hover:border-[#C86D51] rounded-xl file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-medium file:bg-[#EBE5DE] file:text-[#2C2825] hover:file:bg-[#DED6CC] cursor-pointer transition-colors"
                       />
                       {cvFile && !cvError && (
-                        <p className="hl-pop-in mt-1.5 text-xs text-[#2F5D46]">
+                        <p className="hl-pop-in mt-1.5 text-xs text-[#2F5D46] break-all">
                           Attached: {cvFile.name}
                         </p>
                       )}
@@ -1096,7 +1031,6 @@ export default function App() {
                       )}
                     </div>
 
-                    {/* Screening Questions */}
                     <div className="pt-2 border-t border-[#EBE5DE] space-y-4">
                       <span className="block text-xs font-medium text-[#A65D37] uppercase tracking-wider">
                         Screening Questions
@@ -1120,7 +1054,7 @@ export default function App() {
                             })
                           }
                           placeholder="Key technologies, projects, or roles..."
-                          className="w-full px-3.5 py-2.5 bg-[#FBF9F5] text-[#2C2825] border border-[#EBE5DE] rounded-xl focus:outline-none focus:ring-2 focus:ring-[#C86D51]/25 focus:border-[#C86D51] text-sm transition"
+                          className="w-full min-w-0 px-3.5 py-2.5 bg-[#FBF9F5] text-[#2C2825] border border-[#EBE5DE] rounded-xl focus:outline-none focus:ring-2 focus:ring-[#C86D51]/25 focus:border-[#C86D51] text-sm transition"
                         />
                       </div>
 
@@ -1141,7 +1075,7 @@ export default function App() {
                                   },
                                 })
                               }
-                              className="appearance-none w-full h-[46px] pl-3.5 pr-9 bg-[#FBF9F5] text-[#2C2825] text-sm border border-[#EBE5DE] rounded-xl focus:outline-none focus:bg-white focus:ring-2 focus:ring-[#C86D51]/25 focus:border-[#C86D51] transition cursor-pointer"
+                              className="appearance-none w-full min-w-0 h-[46px] pl-3.5 pr-9 bg-[#FBF9F5] text-[#2C2825] text-sm border border-[#EBE5DE] rounded-xl focus:outline-none focus:bg-white focus:ring-2 focus:ring-[#C86D51]/25 focus:border-[#C86D51] transition cursor-pointer"
                             >
                               <option value="Immediate">Immediate</option>
                               <option value="2 weeks notice">2 weeks notice</option>
@@ -1180,13 +1114,12 @@ export default function App() {
                               })
                             }
                             placeholder="https://github.com/username"
-                            className="w-full px-3.5 py-2.5 bg-[#FBF9F5] text-[#2C2825] border border-[#EBE5DE] rounded-xl focus:outline-none focus:ring-2 focus:ring-[#C86D51]/25 focus:border-[#C86D51] text-sm transition"
+                            className="w-full min-w-0 px-3.5 py-2.5 bg-[#FBF9F5] text-[#2C2825] border border-[#EBE5DE] rounded-xl focus:outline-none focus:ring-2 focus:ring-[#C86D51]/25 focus:border-[#C86D51] text-sm transition"
                           />
                         </div>
                       </div>
                     </div>
 
-                    {/* Consent Checkbox */}
                     <div>
                       <label
                         className={`flex items-start gap-3 p-3.5 bg-[#FBF9F5] border rounded-xl cursor-pointer transition ${consentError ? 'border-[#C86D51]' : 'border-[#EBE5DE] hover:border-[#D4C7B8]'
@@ -1248,7 +1181,7 @@ export default function App() {
                   </div>
                   <div className="space-y-2">
                     <h2 className="text-2xl font-normal text-[#2C2825]">You&apos;re all set</h2>
-                    <p className="text-sm text-[#796E65] leading-relaxed max-w-sm mx-auto">
+                    <p className="text-sm text-[#796E65] leading-relaxed max-w-sm mx-auto break-words">
                       Your application{selectedJob ? ` for ${selectedJob.title}` : ''} has been recorded for <span className="font-medium text-[#2C2825]">{email}</span>. We&apos;ll be in touch soon.
                     </p>
                   </div>
