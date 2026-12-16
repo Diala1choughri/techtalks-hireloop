@@ -96,14 +96,18 @@ def main():
         # the same dev password so the demo companies' data can be used
         demo_staff = (
             db.query(User)
-            .filter(User.email.like("%.example"), User.password_hash == "not-a-real-hash")
+            .filter(User.email.like("%.example"))
             .all()
         )
+
         for user in demo_staff:
             user.password_hash = hash_password(DEMO_PASSWORD)
+
         db.commit()
-        if demo_staff:
-            print(f"set dev password for {len(demo_staff)} seed.sql staff accounts")
+
+        print(f"set dev password for {len(demo_staff)} seed.sql staff accounts")
+
+
 
         # seed.sql applications point to CV files that do not exist: create
         # small placeholder PDFs so "Download CV" works on demo data

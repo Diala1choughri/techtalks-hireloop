@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import KanbanBoard from './KanbanBoard';
 import JobModal from './jobmodal';
 import CandidateCvDrawer from './CandidateCvDrawer';
@@ -11,6 +11,56 @@ const STAGE_STYLES = {
     Offer: { dot: 'bg-[#1E6B3B]', pill: 'bg-[#E3F1E8] text-[#1E6B3B]' },
     Rejected: { dot: 'bg-[#C86D51]', pill: 'bg-[#F5E4DE] text-[#A65D37]' },
 };
+
+// Backend job -> UI job. "department" and "skills" are UI-only (not in the jobs table).
+function fromApiJob(job) {
+    return {
+        id: String(job.job_id),
+        title: job.title,
+        description: job.description || '',
+        location: job.location || '',
+        requirements: job.requirements || '',
+        experience_level: job.experience_level || '',
+        employment_type: job.employment_type || '',
+        status: job.status,
+        department: '',
+        skills: [],
+        archived: false,
+    };
+}
+
+// UI job -> JobIn payload (the API rejects unknown fields)
+function toApiJob(job) {
+    const opt = (v) => (v && String(v).trim() ? String(v).trim() : null);
+    return {
+        title: job.title.trim(),
+        description: opt(job.description),
+        requirements: opt(job.requirements),
+        experience_level: opt(job.experience_level),
+        location: opt(job.location),
+        employment_type: opt(job.employment_type),
+        status: job.status || 'Draft',
+    };
+}
+
+// Backend application -> UI application (Applicants list, Kanban, CV drawer)
+function fromApiApplication(item) {
+    const [firstName, ...rest] = (item.name || 'Applicant').split(' ');
+    return {
+        ...item,
+        id: String(item.id),
+        jobId: String(item.job_id),
+        jobTitle: item.job_title,
+        firstName,
+        lastName: rest.join(' '),
+        stage: item.stage,
+        appliedAt: item.applied_at,
+        updatedAt: item.updated_at,
+        cvName: item.cv_name,
+        cvUrl: item.cv_url,
+        history: item.history || [],
+    };
+}
 
 export default function JobsManagement({
     currentUser,
@@ -26,7 +76,7 @@ export default function JobsManagement({
     onLogout,
 }) {
     const roleLower = String(currentUser?.role || '').toLowerCase();
-    const canEdit = ['hr', 'admin', 'recruiter'].includes(roleLower);
+    const canEdit = ['hr', 'manager', 'admin', 'recruiter'].includes(roleLower);
     const canMoveStages = roleLower !== 'interviewer';
 
     const [workspaceTab, setWorkspaceTab] = useState('jobs'); // 'jobs' | 'applicants' | 'kanban'
@@ -54,109 +104,73 @@ export default function JobsManagement({
     const [skillsText, setSkillsText] = useState('');
     const [titleError, setTitleError] = useState('');
 
+    const [loadError, setLoadError] = useState('');
+
+    const readError = async (res, fallback) => {
+        const data = await res.json().catch(() => ({}));
+        return data.message || data.detail || fallback;
+    };
+
+    // Jobs of the recruiter's company (draft, open and closed)
+    const loadJobs = useCallback(async () => {
+        try {
+            const res = await authFetch('/jobs');
+            if (!res.ok) throw new Error(await readError(res, 'Could not load roles.'));
+            const data = await res.json();
+            setJobs((data.jobs || []).map(fromApiJob));
+        } catch (err) {
+            setLoadError(err.message || 'Could not reach the server.');
+        }
+    }, [setJobs]);
+
+    // Applications of the recruiter's company, shared by Applicants and Kanban tabs
+    const loadApplications = useCallback(async () => {
+        try {
+            const res = await authFetch('/applications');
+            if (!res.ok) throw new Error(await readError(res, 'Could not load applications.'));
+            const data = await res.json();
+            setApplications((data.applications || []).map(fromApiApplication));
+        } catch (err) {
+            setLoadError(err.message || 'Could not reach the server.');
+        }
+    }, [setApplications]);
+
     useEffect(() => {
-        let active = true;
-
-        const loadApplications = async () => {
-            try {
-                const res = await authFetch('/applications');
-                if (!res.ok) return;
-                const data = await res.json().catch(() => null);
-                const list = Array.isArray(data) ? data : data?.applications || data?.items;
-
-                if (active && Array.isArray(list) && list.length > 0 && setApplications) {
-                    const normalized = list.map((item, idx) => {
-                        const jobMatch = jobs.find(
-                            (j) => String(j.id) === String(item.job_id ?? item.jobId)
-                        );
-                        const firstName =
-                            item.first_name ||
-                            item.firstName ||
-                            (item.name ? item.name.split(' ')[0] : 'Candidate');
-                        const lastName =
-                            item.last_name ||
-                            item.lastName ||
-                            (item.name ? item.name.split(' ').slice(1).join(' ') : '');
-                        const stage = item.stage || item.status || 'Applied';
-                        const appliedAt =
-                            item.applied_at || item.appliedAt || item.created_at || 'Recent';
-
-                        return {
-                            ...item,
-                            id: String(item.id ?? `app-${idx}`),
-                            jobId: String(item.job_id ?? item.jobId ?? ''),
-                            jobTitle:
-                                item.job_title || item.jobTitle || jobMatch?.title || 'Open Position',
-                            firstName,
-                            lastName,
-                            stage,
-                            appliedAt,
-                            updatedAt: item.updated_at || item.updatedAt || appliedAt,
-                            history:
-                                Array.isArray(item.history) && item.history.length > 0
-                                    ? item.history
-                                    : [{ stage: 'Applied', at: appliedAt, note: 'Application recorded' }],
-                        };
-                    });
-
-                    setApplications(normalized);
-                }
-            } catch {
-                // Keep lifted App.jsx state when backend is offline
-            }
-        };
-
+        loadJobs();
         loadApplications();
-        return () => {
-            active = false;
-        };
-    }, [jobs, setApplications]);
+    }, [loadJobs, loadApplications]);
 
+    // Returns true when the backend saved the move, false otherwise (caller reverts)
     const handleStageUpdate = async (appId, nextStage) => {
-        if (!canMoveStages || !setApplications) return;
+        if (!canMoveStages) return false;
+        const current = applications.find((app) => String(app.id) === String(appId));
+        if (!current || current.stage === nextStage) return false;
 
         const previousApplications = applications;
-        const today = new Date().toISOString().slice(0, 10);
         setStageSyncError('');
-
         setApplications((prev) =>
-            prev.map((app) => {
-                if (String(app.id) !== String(appId) || app.stage === nextStage) return app;
-                const nextEntry = {
-                    stage: nextStage,
-                    at: today,
-                    note: `Moved to ${nextStage} by ${currentUser?.name || currentUser?.email || 'Recruiter'}`,
-                };
-                const updated = {
-                    ...app,
-                    stage: nextStage,
-                    updatedAt: today,
-                    history: [...(app.history || []), nextEntry],
-                };
-                if (selectedCandidate && String(selectedCandidate.id) === String(appId)) {
-                    setSelectedCandidate(updated);
-                }
-                return updated;
-            })
+            prev.map((app) => (String(app.id) === String(appId) ? { ...app, stage: nextStage } : app))
         );
-
-        if (String(appId).startsWith('app-')) {
-            return;
-        }
 
         try {
             const res = await authFetch(`/applications/${appId}/status`, {
                 method: 'PATCH',
                 body: JSON.stringify({ status: nextStage }),
             });
-
-            if (!res.ok && res.status !== 404 && res.status !== 405) {
-                const errData = await res.json().catch(() => ({}));
-                throw new Error(errData.detail || errData.message || 'Failed to save stage update.');
+            if (!res.ok) throw new Error(await readError(res, 'Failed to save stage update.'));
+            const data = await res.json();
+            const updated = fromApiApplication(data.application);
+            setApplications((prev) =>
+                prev.map((app) => (String(app.id) === String(appId) ? updated : app))
+            );
+            if (selectedCandidate && String(selectedCandidate.id) === String(appId)) {
+                setSelectedCandidate(updated);
             }
+            return true;
         } catch (err) {
             setApplications(previousApplications);
-            setStageSyncError(err?.message || 'Could not persist stage change. Reverted.');
+            setStageSyncError(err?.message || 'Could not save stage change. Reverted.');
+            return false;
         }
     };
 
@@ -203,137 +217,74 @@ export default function JobsManagement({
         setShowForm(true);
     };
 
+    // POST a new job or PUT an existing one; the backend only knows these fields
+    const saveJob = async (job) => {
+        const body = JSON.stringify(toApiJob(job));
+        const res = job.id
+            ? await authFetch(`/jobs/${job.id}`, { method: 'PUT', body })
+            : await authFetch('/jobs', { method: 'POST', body });
+        if (!res.ok) throw new Error(await readError(res, 'Could not save the role.'));
+        const saved = fromApiJob((await res.json()).job);
+        setJobs((prev) =>
+            job.id
+                ? prev.map((j) => (j.id === saved.id ? { ...saved, department: job.department, skills: job.skills } : j))
+                : [{ ...saved, department: job.department, skills: job.skills }, ...prev]
+        );
+        return saved;
+    };
+
     const handleSaveJob = async (e) => {
         e.preventDefault();
         if (!title.trim()) {
             setTitleError('Please enter a job title before saving.');
             return;
         }
+        if (title.trim().length < 3) {
+            setTitleError('Job title must be at least 3 characters.');
+            return;
+        }
         setTitleError('');
         setJobActionError('');
 
-        const formattedSkills = parseSkills(skillsText);
-        const payload = {
-            company: currentUser?.company || 'HireLoop',
-            title: title.trim(),
-            department: department.trim(),
-            description: description.trim(),
-            status,
-            skills: formattedSkills,
-            archived: false,
-        };
-
-        setSavingJob(true);
+        const existing = jobs.find((job) => job.id === editingId);
         try {
-            if (editingId) {
-                if (onUpdateJob) {
-                    const result = await onUpdateJob(editingId, payload);
-                    if (result && result.ok === false) {
-                        setJobActionError(result.error || 'Could not update role.');
-                        return;
-                    }
-                } else if (setJobs) {
-                    setJobs(
-                        jobs.map((job) =>
-                            job.id === editingId ? { ...job, ...payload } : job
-                        )
-                    );
-                }
-            } else if (onCreateJob) {
-                const result = await onCreateJob(payload);
-                if (result && result.ok === false) {
-                    setJobActionError(result.error || 'Could not create role.');
-                    return;
-                }
-            } else if (setJobs) {
-                const newJob = {
-                    id: String(Date.now()),
-                    ...payload,
-                };
-                setJobs([newJob, ...jobs]);
-            }
-
+            await saveJob({
+                ...(existing || {}),
+                id: editingId || null,
+                title: title.trim(),
+                department,
+                description,
+                status,
+                skills: parseSkills(skillsText),
+            });
             resetForm();
-        } finally {
-            setSavingJob(false);
+        } catch (err) {
+            setTitleError(err.message);
         }
     };
 
+    // Used by the Kanban "Create / Edit job" modal; errors are shown by the modal
     const handleModalSaveJob = async (jobPayload) => {
-        setJobActionError('');
-        if (jobPayload.id) {
-            if (onUpdateJob) {
-                const result = await onUpdateJob(jobPayload.id, jobPayload);
-                if (result && result.ok === false) {
-                    setJobActionError(result.error || 'Could not update role.');
-                }
-            } else if (setJobs) {
-                setJobs(
-                    jobs.map((job) =>
-                        job.id === jobPayload.id ? { ...job, ...jobPayload } : job
-                    )
-                );
-            }
-        } else {
-            const payload = {
-                company: jobPayload.company || currentUser?.company || 'HireLoop',
-                title: jobPayload.title,
-                department: jobPayload.department || '',
-                location: jobPayload.location || '',
-                description: jobPayload.description || '',
-                status: jobPayload.status || 'Open',
-                skills: jobPayload.skills || [],
-                archived: false,
-            };
-
-            if (onCreateJob) {
-                const result = await onCreateJob(payload);
-                if (result && result.ok === false) {
-                    setJobActionError(result.error || 'Could not create role.');
-                }
-            } else if (setJobs) {
-                const newJob = {
-                    id: String(Date.now()),
-                    ...payload,
-                };
-                setJobs([newJob, ...jobs]);
-            }
-        }
+        await saveJob({
+            ...jobPayload,
+            id: jobPayload.id || null,
+            status: jobPayload.id ? jobPayload.status : 'Open',
+        });
     };
 
     const handleStatusChange = async (id, nextStatus) => {
-        setJobActionError('');
-        if (onUpdateJob) {
-            const result = await onUpdateJob(id, { status: nextStatus, archived: false });
-            if (result && result.ok === false) {
-                setJobActionError(result.error || 'Could not update role status.');
-            }
-            return;
+        const job = jobs.find((j) => j.id === id);
+        if (!job || job.status === nextStatus) return;
+        setLoadError('');
+        try {
+            await saveJob({ ...job, status: nextStatus });
+        } catch (err) {
+            setLoadError(err.message);
         }
-
-        setJobs?.(
-            jobs.map((job) =>
-                job.id === id ? { ...job, status: nextStatus, archived: false } : job
-            )
-        );
     };
 
-    const handleArchive = async (id) => {
-        setJobActionError('');
-        if (onUpdateJob) {
-            const result = await onUpdateJob(id, { archived: true, status: 'Closed' });
-            if (result && result.ok === false) {
-                setJobActionError(result.error || 'Could not archive role.');
-            }
-            return;
-        }
-
-        setJobs?.(
-            jobs.map((job) =>
-                job.id === id ? { ...job, archived: true, status: 'Closed' } : job
-            )
-        );
-    };
+    // Archiving closes the role (jobs with applications cannot be deleted)
+    const handleArchive = (id) => handleStatusChange(id, 'Closed');
 
     const handleCopyLink = (jobId) => {
         const shareUrl = `${window.location.origin}/?job=${jobId}`;
@@ -432,6 +383,18 @@ export default function JobsManagement({
             </header>
 
             <main className="flex-1 px-6 sm:px-8 py-10">
+                {loadError && (
+                    <div className="max-w-5xl mx-auto mb-6 p-3.5 rounded-2xl bg-[#F5E4DE] border border-[#E7C6B9] text-xs font-sans text-[#A65D37] flex items-center justify-between">
+                        <span>{loadError}</span>
+                        <button
+                            type="button"
+                            onClick={() => setLoadError('')}
+                            className="text-[11px] font-medium underline ml-4"
+                        >
+                            Dismiss
+                        </button>
+                    </div>
+                )}
                 {stageSyncError && (
                     <div className="max-w-5xl mx-auto mb-6 p-3.5 rounded-2xl bg-[#F5E4DE] border border-[#E7C6B9] text-xs font-sans text-[#A65D37] flex items-center justify-between">
                         <span>{stageSyncError}</span>
@@ -482,6 +445,7 @@ export default function JobsManagement({
                             jobs={jobs}
                             applications={applications}
                             onStageChange={handleStageUpdate}
+                            onRefresh={loadApplications}
                             canEdit={canEdit}
                             stageStyles={STAGE_STYLES}
                             onOpenCreateJob={() => {

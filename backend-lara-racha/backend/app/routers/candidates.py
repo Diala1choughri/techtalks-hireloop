@@ -8,6 +8,8 @@ from backend.app.models.candidate import Candidate
 from backend.app.routers.applications import applications_payload
 from backend.app.schemas.candidate import CandidateLookupRequest
 
+from fastapi import Request
+from backend.app.core.limiter import limiter, PUBLIC_LIMIT
 
 router = APIRouter(
     prefix="/api/candidates",

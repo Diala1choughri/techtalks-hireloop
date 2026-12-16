@@ -6,11 +6,6 @@ import { COUNTRY_CODES } from './countrycodes';
 
 const API_BASE = (import.meta.env.VITE_API_URL || 'http://localhost:8000/api').replace(/\/+$/, '');
 
-const ALLOWED_CV_TYPES = [
-  'application/pdf',
-  'application/msword',
-  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-];
 const MAX_CV_SIZE_BYTES = 5 * 1024 * 1024; // 5 MB
 
 const STATUS_BADGES = {
@@ -21,7 +16,7 @@ const STATUS_BADGES = {
   Rejected: 'bg-[#F5E4DE] text-[#A65D37]',
 };
 
-const STAFF_ROLES = new Set(['admin', 'recruiter', 'hr', 'interviewer']);
+const STAFF_ROLES = new Set(['admin', 'recruiter', 'hr', 'manager', 'interviewer']);
 
 function isStaffRole(user) {
   const role = String(user?.role || '').trim().toLowerCase();
@@ -99,149 +94,42 @@ export default function App() {
     return () => clearTimeout(timer);
   }, [toast]);
 
-  // Live jobs state
+  // Job management
+  // Public job board: open roles of every company (GET /api/jobs/public)
   const [jobs, setJobs] = useState([]);
   const [jobsLoading, setJobsLoading] = useState(true);
   const [jobsError, setJobsError] = useState('');
+  // Recruiter workspace: the logged-in user's company jobs (loaded by JobsManagement)
+  const [staffJobs, setStaffJobs] = useState([]);
 
-  const fetchJobs = useCallback(async () => {
+  const loadPublicJobs = async () => {
     setJobsLoading(true);
     setJobsError('');
-
     try {
       const res = await fetch(`${API_BASE}/jobs/public`);
-      if (!res.ok) {
-        const errData = await res.json().catch(() => ({}));
-        throw new Error(errData.detail || errData.message || `Failed to load jobs (${res.status}).`);
-      }
-
-      const data = await res.json().catch(() => []);
-      const list = Array.isArray(data)
-        ? data
-        : Array.isArray(data.jobs)
-          ? data.jobs
-          : Array.isArray(data.items)
-            ? data.items
-            : [];
-
-      const normalized = list.map(normalizeJob);
-      setJobs(normalized);
-
-      setFormData((prev) => {
-        const currentExists = normalized.some((j) => String(j.id) === String(prev.job_id));
-        if (currentExists) return prev;
-        const firstOpen = normalized.find((j) => j.status === 'Open' && !j.archived) || normalized[0];
-        return firstOpen ? { ...prev, job_id: String(firstOpen.id) } : prev;
-      });
-    } catch (err) {
-      setJobsError(err.message || 'Could not load open roles from the server.');
+      if (!res.ok) throw new Error();
+      const data = await res.json();
+      setJobs(
+        (data.jobs || []).map((job) => ({
+          id: String(job.job_id),
+          company: job.company_name,
+          title: job.title,
+          department: job.employment_type || '',
+          location: job.location || '',
+          description: job.description || '',
+          status: job.status,
+          skills: [],
+          archived: false,
+        }))
+      );
+    } catch {
+      setJobsError('Could not load open roles. Please check that the server is running and refresh.');
     } finally {
       setJobsLoading(false);
     }
-  }, []);
+  };
 
-  useEffect(() => {
-    fetchJobs();
-  }, [fetchJobs]);
-
-  const createJobOptimistic = useCallback(
-    async (newJobPayload) => {
-      const tempId = `temp-${Date.now()}`;
-      let previousJobs = [];
-      const optimisticJob = normalizeJob({
-        ...newJobPayload,
-        id: tempId,
-        archived: Boolean(newJobPayload.archived),
-        status: newJobPayload.status || 'Open',
-      });
-
-      setJobs((prev) => {
-        previousJobs = prev;
-        return [optimisticJob, ...prev];
-      });
-
-      try {
-        const token = getAccessToken();
-        const res = await fetch(`${API_BASE}/jobs`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            ...(token ? { Authorization: `Bearer ${token}` } : {}),
-          },
-          body: JSON.stringify(newJobPayload),
-        });
-
-        if (!res.ok) {
-          const errData = await res.json().catch(() => ({}));
-          throw new Error(errData.detail || errData.message || `Failed to create role (${res.status}).`);
-        }
-
-        const created = await res.json().catch(() => null);
-        const savedJob = normalizeJob(created?.job || created || { ...newJobPayload, id: tempId });
-
-        setJobs((prev) => prev.map((item) => (String(item.id) === tempId ? savedJob : item)));
-        triggerToast('success', 'Role published.');
-        return { ok: true, job: savedJob };
-      } catch (err) {
-        setJobs(previousJobs);
-        const msg = err.message || 'Could not create role.';
-        triggerToast('error', msg);
-        return { ok: false, error: msg };
-      }
-    },
-    [triggerToast]
-  );
-
-  const updateJobOptimistic = useCallback(
-    async (jobId, patchPayload) => {
-      const targetId = String(jobId);
-      let previousJobs = [];
-
-      setJobs((prev) => {
-        previousJobs = prev;
-        return prev.map((item) =>
-          String(item.id) === targetId ? normalizeJob({ ...item, ...patchPayload }) : item
-        );
-      });
-
-      try {
-        const token = getAccessToken();
-        const res = await fetch(`${API_BASE}/jobs/${encodeURIComponent(targetId)}`, {
-          method: 'PATCH',
-          headers: {
-            'Content-Type': 'application/json',
-            ...(token ? { Authorization: `Bearer ${token}` } : {}),
-          },
-          body: JSON.stringify(patchPayload),
-        });
-
-        if (!res.ok) {
-          const errData = await res.json().catch(() => ({}));
-          throw new Error(errData.detail || errData.message || `Failed to update role (${res.status}).`);
-        }
-
-        const updated = await res.json().catch(() => null);
-        const serverJob = updated?.job || updated;
-        if (serverJob && (serverJob.id !== undefined || serverJob.job_id !== undefined || serverJob.title !== undefined)) {
-          setJobs((prev) =>
-            prev.map((item) =>
-              String(item.id) === targetId ? normalizeJob({ ...item, ...serverJob }) : item
-            )
-          );
-        }
-
-        triggerToast('success', 'Role updated.');
-        return { ok: true };
-      } catch (err) {
-        setJobs(previousJobs);
-        const msg = err.message || 'Could not update role.';
-        triggerToast('error', msg);
-        return { ok: false, error: msg };
-      }
-    },
-    [triggerToast]
-  );
-
+  // Lifted applications state shared between public portal, Applicant History, and Kanban Board
   const [applications, setApplications] = useState([]);
 
   const [roleSearch, setRoleSearch] = useState('');
@@ -285,6 +173,11 @@ export default function App() {
 
     verifySession();
   }, []);
+
+  useEffect(() => {
+    if (page === 'public') loadPublicJobs();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [page]);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -436,7 +329,9 @@ export default function App() {
       }
 
       if (res.status === 404) {
-        setStep('application');
+        const msg = 'This role is no longer available. Please pick another open role.';
+        setLookupError(msg);
+        triggerToast('error', msg);
         return;
       }
 
@@ -445,7 +340,7 @@ export default function App() {
       setLookupError(msg);
       triggerToast('error', msg);
     } catch {
-      const msg = 'Unable to reach the server to check application status.';
+      const msg = 'Unable to reach the server. Please try again.';
       setLookupError(msg);
       triggerToast('error', msg);
     } finally {
@@ -463,12 +358,12 @@ export default function App() {
 
     const lowerName = file.name.toLowerCase();
     const validExt =
-      lowerName.endsWith('.pdf') || lowerName.endsWith('.doc') || lowerName.endsWith('.docx');
+      lowerName.endsWith('.pdf') || lowerName.endsWith('.docx');
 
-    if (!ALLOWED_CV_TYPES.includes(file.type) && !validExt) {
+    if (!validExt) {
       setCvFile(null);
       e.target.value = '';
-      setCvError('Please upload a PDF, DOC, or DOCX file.');
+      setCvError('Please upload a PDF or DOCX file.');
       return;
     }
 
@@ -494,7 +389,7 @@ export default function App() {
     }
 
     if (!cvFile) {
-      setCvError('Please attach your CV (PDF, DOC, or DOCX) before submitting.');
+      setCvError('Please attach your CV (PDF or DOCX) before submitting.');
       return;
     }
 
@@ -507,15 +402,16 @@ export default function App() {
 
     try {
       const payload = new FormData();
-      payload.append('email', email.trim());
-      payload.append('first_name', formData.first_name.trim());
-      payload.append('last_name', formData.last_name.trim());
-      payload.append('phone', formattedPhone);
+      // Field names match POST /api/applications (multipart form)
       payload.append('job_id', String(formData.job_id));
+      payload.append(
+        'name',
+        `${formData.first_name.trim()} ${formData.last_name.trim()}`.trim()
+      );
+      payload.append('email', email.trim());
+      if (formattedPhone) payload.append('phone', formattedPhone);
       payload.append('consent_given', String(formData.consent_given));
-      payload.append('screening_answers', JSON.stringify(formData.screening_answers));
       payload.append('cv_file', cvFile);
-      payload.append('resume', cvFile);
 
       const res = await fetch(`${API_BASE}/applications`, {
         method: 'POST',
@@ -524,49 +420,20 @@ export default function App() {
 
       if (!res.ok) {
         const errData = await res.json().catch(() => ({}));
-        const msg = errData.detail || errData.message || `Could not submit application (${res.status}).`;
+        const fieldErrors = Array.isArray(errData.errors)
+          ? errData.errors.map((err) => `${err.field}: ${err.message}`).join('; ')
+          : '';
+        const msg =
+          fieldErrors || errData.message || errData.detail || 'Could not submit application.';
         setFormError(msg);
         triggerToast('error', msg);
         return;
       }
 
-      const data = await res.json().catch(() => null);
-      const today = new Date().toISOString().slice(0, 10);
-      const matchedJob = jobs.find((j) => String(j.id) === String(formData.job_id));
-      const createdId = data?.id ?? data?.application_id;
-
-      if (createdId) {
-        setApplications((prev) => [
-          {
-            id: String(createdId),
-            jobId: String(formData.job_id),
-            job_id: String(formData.job_id),
-            jobTitle: matchedJob?.title || 'Open Position',
-            firstName: formData.first_name.trim(),
-            lastName: formData.last_name.trim(),
-            email: email.trim(),
-            phone: formattedPhone,
-            stage: 'Applied',
-            appliedAt: today,
-            updatedAt: today,
-            cvName: cvFile.name,
-            screening_answers: { ...formData.screening_answers },
-            history: [
-              {
-                stage: 'Applied',
-                at: today,
-                note: `Submitted application (${cvFile.name})`,
-              },
-            ],
-          },
-          ...prev,
-        ]);
-      }
-
       setStep('success');
       triggerToast('success', 'Application submitted successfully.');
     } catch {
-      const msg = 'Unable to reach the server to submit your application.';
+      const msg = 'Unable to reach the server. Your application was not submitted.';
       setFormError(msg);
       triggerToast('error', msg);
     } finally {
@@ -617,13 +484,8 @@ export default function App() {
     return (
       <JobsManagement
         currentUser={currentUser}
-        jobs={jobs}
-        setJobs={setJobs}
-        jobsLoading={jobsLoading}
-        jobsError={jobsError}
-        onRefreshJobs={fetchJobs}
-        onCreateJob={createJobOptimistic}
-        onUpdateJob={updateJobOptimistic}
+        jobs={staffJobs}
+        setJobs={setStaffJobs}
         applications={applications}
         setApplications={setApplications}
         onLogout={handleLogout}
@@ -839,25 +701,9 @@ export default function App() {
               />
             </div>
 
-            {jobsLoading ? (
-              <div className="bg-[#F3EFEA] border border-[#EBE5DE] rounded-3xl p-8 font-sans text-sm text-[#796E65] flex items-center gap-2.5">
-                <span className="w-2 h-2 rounded-full bg-[#C86D51] animate-ping" />
-                Loading open roles...
-              </div>
-            ) : jobsError ? (
-              <div className="hl-pop-in bg-[#F5E4DE]/60 border border-[#C86D51] rounded-3xl p-6 font-sans text-xs text-[#A65D37] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <span className="break-words">{jobsError}</span>
-                <button
-                  type="button"
-                  onClick={fetchJobs}
-                  className="px-4 py-2 rounded-xl bg-[#C86D51] hover:bg-[#B35C41] text-white font-medium transition shrink-0 self-start sm:self-auto"
-                >
-                  Retry
-                </button>
-              </div>
-            ) : filteredOpenJobs.length === 0 ? (
+            {jobsLoading || jobsError || filteredOpenJobs.length === 0 ? (
               <div className="hl-pop-in bg-[#F3EFEA] border border-[#EBE5DE] rounded-3xl p-8 font-sans text-sm text-[#796E65]">
-                No matching open roles found.
+                {jobsLoading ? 'Loading open roles...' : jobsError || 'No matching open roles found.'}
               </div>
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
@@ -1164,11 +1010,11 @@ export default function App() {
 
                     <div>
                       <label className="block text-xs font-medium text-[#796E65] mb-1.5 uppercase tracking-wider">
-                        Resume / CV (PDF, DOC, DOCX · Max 5 MB) *
+                        Resume / CV (PDF or DOCX · Max 5 MB) *
                       </label>
                       <input
                         type="file"
-                        accept=".pdf,.doc,.docx,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                        accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
                         onChange={handleCvChange}
                         className="w-full min-w-0 px-3.5 py-2.5 bg-[#FBF9F5] text-xs text-[#796E65] border border-dashed border-[#DED6CC] hover:border-[#C86D51] rounded-xl file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-medium file:bg-[#EBE5DE] file:text-[#2C2825] hover:file:bg-[#DED6CC] cursor-pointer transition-colors"
                       />
@@ -1358,7 +1204,7 @@ export default function App() {
                         last_name: '',
                         countryCode: '+961',
                         phone: '',
-                        job_id: String(openJobs[0]?.id || ''),
+                        job_id: '',
                         consent_given: false,
                         screening_answers: {
                           experience_summary: '',

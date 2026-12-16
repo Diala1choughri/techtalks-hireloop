@@ -1,5 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
-import { authFetch } from './auth';
+import React, { useState } from 'react';
 
 const STAGES = [
     { id: 'Applied', label: 'Applied', number: '01' },
@@ -38,7 +37,7 @@ function normalizeCandidate(item, index = 0) {
         cvUrl: item.cv_url || item.cvUrl || '',
         skills: Array.isArray(item.skills) ? item.skills : [],
         summary: item.summary || screening.experience_summary || '',
-        score: typeof item.score === 'number' ? item.score : 88,
+        stageName: item.stage_name || item.stageName || '',
         history: Array.isArray(item.history) ? item.history : [],
     };
 }
@@ -52,109 +51,44 @@ export default function KanbanBoard({
     onOpenCreateJob,
     onOpenEditJob,
     onSelectCandidateCv,
+    onRefresh,
 }) {
-    const [candidates, setCandidates] = useState(() =>
-        applications.map(normalizeCandidate)
-    );
+    // Cards come from the parent (JobsManagement loads them from GET /api/applications)
+    const candidates = applications.map(normalizeCandidate);
     const [selectedJobFilter, setSelectedJobFilter] = useState('All');
     const [selectedStageFilter, setSelectedStageFilter] = useState('All');
     const [searchQuery, setSearchQuery] = useState('');
     const [draggedId, setDraggedId] = useState(null);
     const [dragOverStage, setDragOverStage] = useState(null);
-    const [activeCandidate, setActiveCandidate] = useState(null);
+    const [activeCandidateId, setActiveCandidateId] = useState(null);
     const [statusError, setStatusError] = useState('');
-    const [isLoading, setIsLoading] = useState(true);
-    const [isUsingMockData, setIsUsingMockData] = useState(false);
+    const [isLoading, setIsLoading] = useState(false);
 
     const canMoveCards = (currentUser?.role || '').toLowerCase() !== 'interviewer';
     const activeJob = jobs.find((j) => String(j.id) === String(selectedJobFilter));
+    const activeCandidate = candidates.find((c) => c.id === activeCandidateId) || null;
+    const setActiveCandidate = (candidate) => setActiveCandidateId(candidate ? candidate.id : null);
 
-    // Keep board synced whenever parent applications prop updates (e.g., new submission or Applicant History edit)
-    useEffect(() => {
-        if (Array.isArray(applications) && applications.length > 0) {
-            setCandidates(applications.map(normalizeCandidate));
-        }
-    }, [applications]);
-
-    const loadApplications = useCallback(async () => {
+    const loadApplications = async () => {
+        if (!onRefresh) return;
         setIsLoading(true);
         setStatusError('');
         try {
-            const res = await authFetch('/applications');
-            if (!res.ok) {
-                throw new Error(`HTTP ${res.status}`);
-            }
-            const data = await res.json().catch(() => null);
-            const list = Array.isArray(data) ? data : data?.applications || data?.items || [];
-            if (list.length > 0) {
-                setCandidates(list.map(normalizeCandidate));
-            }
-            setIsUsingMockData(false);
-        } catch {
-            setCandidates(applications.map(normalizeCandidate));
-            setIsUsingMockData(true);
+            await onRefresh();
         } finally {
             setIsLoading(false);
         }
-    }, [applications]);
-
-    useEffect(() => {
-        loadApplications();
-    }, [loadApplications]);
-
-    const setCandidateStageLocal = (candidateId, targetStage) => {
-        setCandidates((prev) =>
-            prev.map((c) => (c.id === candidateId ? { ...c, stage: targetStage } : c))
-        );
-        setActiveCandidate((prev) =>
-            prev?.id === candidateId ? { ...prev, stage: targetStage } : prev
-        );
     };
 
+    // The parent does the optimistic update, the PATCH and the rollback
     const moveCandidateToStage = async (candidateId, targetStage) => {
-        if (!canMoveCards) return;
-
+        if (!canMoveCards || !onStageChange) return;
         const current = candidates.find((c) => c.id === candidateId);
         if (!current || current.stage === targetStage) return;
-
-        const previousStage = current.stage;
         setStatusError('');
-        setCandidateStageLocal(candidateId, targetStage);
-        onStageChange?.(candidateId, targetStage);
-
-        // Skip backend PATCH only for local/seed IDs when offline
-        if (isUsingMockData && String(candidateId).startsWith('app-')) {
-            return;
-        }
-
-        try {
-            const res = await authFetch(`/applications/${candidateId}/status`, {
-                method: 'PATCH',
-                body: JSON.stringify({ status: targetStage }),
-            });
-
-            if (!res.ok) {
-                const errData = await res.json().catch(() => ({}));
-                setCandidateStageLocal(candidateId, previousStage);
-                onStageChange?.(candidateId, previousStage);
-                setStatusError(
-                    errData.detail || errData.message || 'Failed to persist candidate stage.'
-                );
-                return;
-            }
-
-            const updated = await res.json().catch(() => null);
-            if (updated && (updated.status || updated.stage)) {
-                const persistedStage = normalizeStage(updated.status ?? updated.stage);
-                setCandidateStageLocal(candidateId, persistedStage);
-                onStageChange?.(candidateId, persistedStage);
-            }
-        } catch {
-            if (!isUsingMockData) {
-                setCandidateStageLocal(candidateId, previousStage);
-                onStageChange?.(candidateId, previousStage);
-                setStatusError('Network error while saving stage change. Reverted to previous stage.');
-            }
+        const saved = await onStageChange(candidateId, targetStage);
+        if (!saved) {
+            setStatusError(`Could not move ${current.name} to ${targetStage}. The card was put back.`);
         }
     };
 
@@ -183,7 +117,7 @@ export default function KanbanBoard({
             <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
                 <div>
                     <span className="text-xs font-sans tracking-widest text-[#A65D37] uppercase">
-                        Workspace / {isUsingMockData ? 'Pipeline Preview (Offline Fallback)' : 'Live Pipeline'}
+                        Workspace / Live Pipeline
                     </span>
                     <h1 className="text-3xl font-normal text-[#2C2825] mt-1">
                         Candidate Kanban
@@ -340,7 +274,7 @@ export default function KanbanBoard({
                                                     </p>
                                                 </div>
                                                 <span className="text-[11px] font-sans font-medium px-2 py-0.5 rounded-lg bg-[#F3EFEA] text-[#A65D37] shrink-0">
-                                                    {candidate.score}% match
+                                                    {candidate.stageName || candidate.stage}
                                                 </span>
                                             </div>
 

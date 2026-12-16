@@ -12,6 +12,15 @@ dist
 dist-ssr
 *.local
 
+# Code editor settings
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Private candidate CV uploads
+private_uploads/
+schema-original-backup.sql
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json
@@ -26,3 +35,8 @@ dist-ssr
 # Local environment backups
 *.env*.bak
 .env.local.bak
+# Secrets and Python caches
+.env
+__pycache__/
+.pytest_cache/
+

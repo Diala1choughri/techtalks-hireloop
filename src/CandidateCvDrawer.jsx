@@ -139,11 +139,14 @@ export default function CandidateCvDrawer({ candidate, onClose }) {
                 <div className="flex items-start justify-between border-b border-gray-200 p-5">
                     <div>
                         <h2 className="text-lg font-semibold text-gray-900">
-                            {candidateName}
+                            {candidate.full_name || candidate.name ||
+                                [candidate.firstName, candidate.lastName].filter(Boolean).join(" ")}
                         </h2>
                         <p className="text-sm text-gray-500">
                             {candidate.email}
-                            {candidate.job_title ? ` • ${candidate.job_title}` : ''}
+                            {candidate.job_title || candidate.jobTitle
+                                ? ` • ${candidate.job_title || candidate.jobTitle}`
+                                : ""}
                         </p>
                     </div>
                     <button
@@ -159,7 +162,12 @@ export default function CandidateCvDrawer({ candidate, onClose }) {
                 <div className="grid grid-cols-2 gap-3 border-b border-gray-200 bg-gray-50 px-5 py-3 text-sm">
                     <div>
                         <span className="text-gray-500">Stage: </span>
-                        <span className="font-medium text-gray-800">{candidate.stage}</span>
+                        <span className="font-medium text-gray-800">
+                            {candidate.stage}
+                            {candidate.stage_name && candidate.stage_name !== candidate.stage
+                                ? ` (${candidate.stage_name})`
+                                : ""}
+                        </span>
                     </div>
                     <div>
                         <span className="text-gray-500">Phone: </span>
