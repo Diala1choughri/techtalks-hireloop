@@ -17,8 +17,15 @@ router = APIRouter(
 )
 
 # Fields a candidate may see about their own applications (no CV link, no history authors)
-PUBLIC_STATUS_FIELDS = ("id", "job_id", "job_title", "company", "stage", "applied_at", "updated_at")
-
+PUBLIC_STATUS_FIELDS = (
+    "id",
+    "job_id",
+    "job_title",
+    "company",
+    "stage",
+    "applied_at",
+    "updated_at",
+)
 
 @router.post("/lookup")
 @limiter.limit(PUBLIC_LIMIT)
@@ -50,8 +57,24 @@ def lookup_candidate(
     if existing_candidate is not None:
         rows = applications_payload(db, "a.candidate_id = :candidate_id",
                                     {"candidate_id": existing_candidate.candidate_id})
-        applications = [{k: row[k] for k in PUBLIC_STATUS_FIELDS} for row in rows]
 
+        applications = []
+
+        for row in rows:
+            public_application = {
+                k: row[k] for k in PUBLIC_STATUS_FIELDS
+            }
+        
+            public_application["history"] = [
+                {
+                    "stage": item["stage"],
+                    "at": item["at"],
+                }
+                for item in row["history"]
+            ]
+        
+            applications.append(public_application)
+        
     return {
         "exists": existing_candidate is not None,
         "applications": applications,
